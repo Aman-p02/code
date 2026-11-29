@@ -29,9 +29,8 @@ async function broadcastToClients(payload) {
 self.addEventListener('push', (event) => {
   let data = {
     type: 'NEW_MESSAGE',
-    title: 'New Chat Message',
+    title: 'New Message',
     body: 'You received a new message.',
-    chatId: null,
     timestamp: Date.now(),
   };
 
@@ -43,21 +42,21 @@ self.addEventListener('push', (event) => {
     }
   }
 
-  const targetUrl = data.chatId
-    ? `/admin.html?chat=${encodeURIComponent(data.chatId)}`
-    : '/admin.html';
+  const uniqueId =
+    data.message?.id ||
+    `${data.timestamp || Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
   const notificationPromise = self.registration.showNotification(data.title, {
     body: data.body,
     icon: '/icons/icon-192.png',
     badge: '/icons/badge-96.png',
-    tag: data.chatId ? `chat-${data.chatId}` : 'quickchat-alert',
+    tag: `msg-${uniqueId}`,
     renotify: true,
-    vibrate: [200, 100, 200],
+    silent: false,
+    vibrate: [300, 120, 300],
     timestamp: data.timestamp || Date.now(),
     data: {
-      url: targetUrl,
-      chatId: data.chatId || null,
+      url: '/admin.html',
     },
   });
 
@@ -66,7 +65,6 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const chatId = event.notification.data?.chatId || null;
   const targetUrl = event.notification.data?.url || '/admin.html';
 
   event.waitUntil(
@@ -77,11 +75,8 @@ self.addEventListener('notificationclick', (event) => {
       });
 
       for (const client of windowClients) {
-        if (client.url.includes('/admin')) {
-          client.postMessage({ type: 'OPEN_CHAT', chatId });
-          if ('focus' in client) {
-            return client.focus();
-          }
+        if (client.url.includes('/admin') && 'focus' in client) {
+          return client.focus();
         }
       }
 

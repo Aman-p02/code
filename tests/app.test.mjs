@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 
 import { createConfigHandler } from '../netlify/functions/config.mjs';
 import { createMessagesHandler } from '../netlify/functions/messages.mjs';
-import { createChatsHandler } from '../netlify/functions/chats.mjs';
 import { createSubscribeHandler } from '../netlify/functions/subscribe.mjs';
 import { createTestPushHandler } from '../netlify/functions/test-push.mjs';
 import { sendPushToAdmins } from '../netlify/lib/push.mjs';
@@ -31,7 +30,7 @@ const SAMPLE_SUB = {
   },
 };
 
-test('PWA manifest, PNG icons, and no-login admin page are valid', () => {
+test('PWA manifest, PNG icons, direct single-chat page, and per-message sw.js are valid', () => {
   const manifestPath = path.join(ROOT_DIR, 'public', 'manifest.json');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 
@@ -48,6 +47,13 @@ test('PWA manifest, PNG icons, and no-login admin page are valid', () => {
 
   const adminHtml = fs.readFileSync(path.join(ROOT_DIR, 'public', 'admin.html'), 'utf8');
   assert.equal(adminHtml.includes('pin-screen'), false);
+  assert.equal(adminHtml.includes('inbox-pane'), false);
+  assert.ok(adminHtml.includes('admin-messages'));
+
+  const swJs = fs.readFileSync(path.join(ROOT_DIR, 'public', 'sw.js'), 'utf8');
+  assert.ok(swJs.includes('tag: `msg-${uniqueId}`'));
+  assert.ok(swJs.includes('renotify: true'));
+  assert.ok(swJs.includes('vibrate:'));
 });
 
 test('config endpoint exposes public VAPID config safely without requiring login', async () => {
@@ -67,7 +73,7 @@ test('config endpoint exposes public VAPID config safely without requiring login
   assert.deepEqual(missingCfg.missing, ['VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY']);
 });
 
-test('visitor message triggers push notification and PWA can reply directly without login', async () => {
+test('every visitor message in unified chat triggers a separate push notification and supports clear', async () => {
   const store = createMemoryBlobStore();
   const pushCalls = [];
   const fakeSendPush = async (payload) => {
@@ -80,60 +86,75 @@ test('visitor message triggers push notification and PWA can reply directly with
     sendPushFn: fakeSendPush,
     env: TEST_ENV,
   });
-  const chatsHandler = createChatsHandler({
-    getStoreFn: () => store,
-  });
 
-  const chatId = 'v_test1234567890';
-  const visitorRes = await messagesHandler(
+  // First message
+  const msg1Res = await messagesHandler(
     new Request('http://localhost/api/messages', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        chatId,
         sender: 'visitor',
+        clientId: 'c_laptop_1',
         name: 'Aman',
-        text: 'Hello! Urgent help chahiye.',
+        text: 'First message',
       }),
     })
   );
+  assert.equal(msg1Res.status, 201);
+  const msg1Json = await msg1Res.json();
 
-  assert.equal(visitorRes.status, 201);
-  const visitorJson = await visitorRes.json();
-  assert.equal(visitorJson.message.text, 'Hello! Urgent help chahiye.');
-  assert.equal(pushCalls.length, 1);
-  assert.equal(pushCalls[0].chatId, chatId);
-  assert.equal(pushCalls[0].title, 'Aman ne message bheja');
+  await new Promise((resolve) => setTimeout(resolve, 5));
 
-  // Direct inbox read without login shows 1 unread message
-  const inboxRes = await chatsHandler(new Request('http://localhost/api/chats'));
-  assert.equal(inboxRes.status, 200);
-  const inbox = await inboxRes.json();
-  assert.equal(inbox.chats.length, 1);
-  assert.equal(inbox.chats[0].unreadCount, 1);
+  // Second consecutive message
+  const msg2Res = await messagesHandler(
+    new Request('http://localhost/api/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sender: 'visitor',
+        clientId: 'c_laptop_1',
+        name: 'Aman',
+        text: 'Second message',
+      }),
+    })
+  );
+  assert.equal(msg2Res.status, 201);
+  assert.equal(pushCalls.length, 2);
+  assert.notEqual(pushCalls[0].message.id, pushCalls[1].message.id);
 
-  // Direct reply without login clears unreadCount and does NOT send admin push
+  // Admin reply in same unified chat does NOT trigger admin push
   const replyRes = await messagesHandler(
     new Request('http://localhost/api/messages', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chatId, sender: 'admin', text: 'Haan bataiye!' }),
+      body: JSON.stringify({ sender: 'admin', text: 'Haan bataiye!' }),
     })
   );
   assert.equal(replyRes.status, 201);
-  assert.equal(pushCalls.length, 1);
+  assert.equal(pushCalls.length, 2);
 
-  const inboxAfter = await (await chatsHandler(new Request('http://localhost/api/chats'))).json();
-  assert.equal(inboxAfter.chats[0].unreadCount, 0);
+  // Unified poll returns all messages in room
+  const allRes = await messagesHandler(new Request('http://localhost/api/messages?since=0'));
+  const allJson = await allRes.json();
+  assert.equal(allJson.totalCount, 3);
+  assert.equal(allJson.messages.length, 3);
 
-  // Incremental polling returns only messages after visitor timestamp
-  const sinceTs = visitorJson.message.createdAt;
-  const pollRes = await messagesHandler(
-    new Request(`http://localhost/api/messages?chatId=${chatId}&since=${sinceTs}`)
+  // Incremental poll returns only messages after msg1
+  const incRes = await messagesHandler(
+    new Request(`http://localhost/api/messages?since=${msg1Json.message.createdAt}`)
   );
-  const pollJson = await pollRes.json();
-  assert.equal(pollJson.messages.length, 1);
-  assert.equal(pollJson.messages[0].sender, 'admin');
+  const incJson = await incRes.json();
+  assert.ok(incJson.messages.length >= 1);
+
+  // Delete clears unified chat
+  const delRes = await messagesHandler(
+    new Request('http://localhost/api/messages', { method: 'DELETE' })
+  );
+  assert.equal(delRes.status, 200);
+  const afterDel = await (
+    await messagesHandler(new Request('http://localhost/api/messages?since=0'))
+  ).json();
+  assert.equal(afterDel.totalCount, 0);
 });
 
 test('sendPushToAdmins uses high urgency and prunes expired 410 subscriptions', async () => {
@@ -232,7 +253,7 @@ test('local HTTP server serves frontend pages and API routes end-to-end', async 
     assert.equal(adminRes.status, 200);
     const adminHtml = await adminRes.text();
     assert.match(adminHtml, /manifest\.json/);
-    assert.equal(adminHtml.includes('pin-screen'), false);
+    assert.equal(adminHtml.includes('inbox-pane'), false);
 
     const swRes = await fetch(`${baseUrl}/sw.js`);
     assert.equal(swRes.status, 200);
@@ -242,7 +263,6 @@ test('local HTTP server serves frontend pages and API routes end-to-end', async 
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        chatId: 'v_http_e2e_1234',
         sender: 'visitor',
         name: 'Ravi',
         text: 'Hi from browser',

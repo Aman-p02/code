@@ -27,7 +27,10 @@ function sanitizeName(value, fallback) {
   return cleaned || fallback;
 }
 
-export async function appendMessage({ chatId, sender, name, text }, store = getChatStore()) {
+export async function appendMessage(
+  { chatId = 'global_chat', sender, name, clientId, text },
+  store = getChatStore()
+) {
   const cleanText = sanitizeText(text, 2000);
   if (!cleanText) {
     throw new Error('Message text cannot be empty.');
@@ -39,7 +42,7 @@ export async function appendMessage({ chatId, sender, name, text }, store = getC
   const chatKey = `chat/${chatId}`;
   const existing = (await store.get(chatKey, { type: 'json' })) || {
     chatId,
-    name: 'Visitor',
+    name: 'Chat',
     createdAt: Date.now(),
     updatedAt: Date.now(),
     messages: [],
@@ -47,15 +50,16 @@ export async function appendMessage({ chatId, sender, name, text }, store = getC
 
   const visitorName =
     sender === 'visitor'
-      ? sanitizeName(name, existing.name || 'Visitor')
-      : existing.name || 'Visitor';
+      ? sanitizeName(name, 'Visitor')
+      : 'Admin';
 
   const now = Date.now();
   const message = {
     id: crypto.randomUUID(),
     chatId,
     sender,
-    name: sender === 'admin' ? 'Admin' : visitorName,
+    clientId: clientId ? sanitizeText(clientId, 64) : null,
+    name: visitorName,
     text: cleanText,
     createdAt: now,
   };
@@ -94,17 +98,19 @@ export async function appendMessage({ chatId, sender, name, text }, store = getC
   return { message, chat: updatedChat, summary };
 }
 
-export async function getChatMessages(chatId, since = 0, store = getChatStore()) {
+export async function getChatMessages(chatId = 'global_chat', since = 0, store = getChatStore()) {
   const chat = await store.get(`chat/${chatId}`, { type: 'json' });
   if (!chat) {
-    return { chatId, name: 'Visitor', messages: [] };
+    return { chatId, name: 'Visitor', totalCount: 0, messages: [] };
   }
 
+  const allMessages = chat.messages || [];
   const sinceNum = Number(since) || 0;
-  const messages = (chat.messages || []).filter((m) => m.createdAt > sinceNum);
+  const messages = allMessages.filter((m) => m.createdAt > sinceNum);
   return {
     chatId: chat.chatId,
     name: chat.name || 'Visitor',
+    totalCount: allMessages.length,
     messages,
   };
 }

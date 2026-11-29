@@ -6,7 +6,13 @@ export function formatTime(ts) {
   });
 }
 
-export function appendUniqueMessages(container, seenIds, messages, selfRole) {
+export function appendUniqueMessages(
+  container,
+  seenIds,
+  messages,
+  selfRole,
+  isSelfFn = (msg) => msg.sender === selfRole
+) {
   if (!messages || !messages.length) return 0;
 
   const emptyEl = container.querySelector('.empty-state');
@@ -20,7 +26,7 @@ export function appendUniqueMessages(container, seenIds, messages, selfRole) {
     if (!msg || seenIds.has(msg.id)) continue;
     seenIds.add(msg.id);
 
-    const isOut = msg.sender === selfRole;
+    const isOut = isSelfFn(msg);
     const row = document.createElement('div');
     row.className = `msg-row ${isOut ? 'out' : 'in'}`;
 

@@ -7,10 +7,13 @@ import {
 import { sendPushToAdmins } from '../lib/push.mjs';
 import {
   appendMessage,
+  deleteChat,
   getChatMessages,
   getChatStore,
   markChatRead,
 } from '../lib/store.mjs';
+
+const DEFAULT_CHAT_ID = 'global_chat';
 
 export function createMessagesHandler({
   getStoreFn = getChatStore,
@@ -22,7 +25,7 @@ export function createMessagesHandler({
 
     if (req.method === 'GET') {
       const url = new URL(req.url);
-      const chatId = url.searchParams.get('chatId') || '';
+      const chatId = url.searchParams.get('chatId') || DEFAULT_CHAT_ID;
       const since = Number(url.searchParams.get('since') || '0');
       const markRead = url.searchParams.get('markRead') === '1';
 
@@ -47,7 +50,13 @@ export function createMessagesHandler({
         return errorResponse('Invalid JSON payload.', 400);
       }
 
-      const { chatId, sender, name, text } = body;
+      const {
+        chatId = DEFAULT_CHAT_ID,
+        sender,
+        name,
+        clientId,
+        text,
+      } = body;
       if (!isValidChatId(chatId)) {
         return errorResponse('Valid chatId is required.', 400);
       }
@@ -61,7 +70,7 @@ export function createMessagesHandler({
       }
 
       const { message, summary } = await appendMessage(
-        { chatId, sender, name, text },
+        { chatId, sender, name, clientId, text },
         store
       );
 
@@ -82,6 +91,16 @@ export function createMessagesHandler({
       }
 
       return jsonResponse({ message, pushResult }, 201);
+    }
+
+    if (req.method === 'DELETE') {
+      const url = new URL(req.url);
+      const chatId = url.searchParams.get('chatId') || DEFAULT_CHAT_ID;
+      if (!isValidChatId(chatId)) {
+        return errorResponse('Valid chatId is required.', 400);
+      }
+      await deleteChat(chatId, store);
+      return jsonResponse({ ok: true, chatId });
     }
 
     return errorResponse('Method not allowed.', 405);

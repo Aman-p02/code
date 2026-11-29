@@ -2,11 +2,15 @@ import {
   appendUniqueMessages,
   bindComposerAutoResize,
   createAdaptivePoller,
-  formatTime,
 } from './chat-shared.js';
+
+const CHAT_ID = 'global_chat';
+const EMPTY_HTML =
+  '<div class="empty-state">Abhi tak koi message nahi hai. Koi message aate hi yahan seedha dikhega aur phone vibrate hoga!</div>';
 
 const setupWarning = document.getElementById('setup-warning');
 const installBtn = document.getElementById('install-btn');
+const clearBtn = document.getElementById('clear-btn');
 const tipsBtn = document.getElementById('tips-btn');
 const tipsModal = document.getElementById('tips-modal');
 const closeTipsBtn = document.getElementById('close-tips-btn');
@@ -17,13 +21,6 @@ const enablePushBtn = document.getElementById('enable-push-btn');
 const testPushBtn = document.getElementById('test-push-btn');
 const adminToast = document.getElementById('admin-toast');
 
-const adminBody = document.getElementById('admin-body');
-const inboxPane = document.getElementById('inbox-pane');
-const threadHeader = document.getElementById('thread-header');
-const threadName = document.getElementById('thread-name');
-const threadSub = document.getElementById('thread-sub');
-const backBtn = document.getElementById('back-btn');
-const deleteChatBtn = document.getElementById('delete-chat-btn');
 const messagesEl = document.getElementById('admin-messages');
 const adminForm = document.getElementById('admin-form');
 const adminInput = document.getElementById('admin-input');
@@ -32,10 +29,8 @@ const adminSendBtn = document.getElementById('admin-send-btn');
 let vapidPublicKey = null;
 let swReg = null;
 let deferredInstallPrompt = null;
-let chats = [];
-let activeChatId = new URLSearchParams(window.location.search).get('chat') || null;
-let activeSeenIds = new Set();
-let activeLastTs = 0;
+const seenIds = new Set();
+let lastTs = 0;
 let sending = false;
 
 function showToast(msg) {
@@ -88,15 +83,15 @@ function updatePushUI(enabled, hintText) {
   if (enabled) {
     pushBadge.textContent = 'Push: ON';
     pushBadge.className = 'badge badge-ok';
-    pushHint.textContent = hintText || 'Instant notifications active';
-    enablePushBtn.textContent = 'Refresh Push';
+    pushHint.textContent = hintText || 'Ready for every message';
+    enablePushBtn.textContent = 'Refresh';
     enablePushBtn.className = 'btn btn-light';
     testPushBtn.classList.remove('hidden');
   } else {
     pushBadge.textContent = 'Push: OFF';
     pushBadge.className = 'badge badge-warn';
-    pushHint.textContent = hintText || 'Enable instant mobile notifications';
-    enablePushBtn.textContent = 'Enable Notifications';
+    pushHint.textContent = hintText || 'Enable instant notifications';
+    enablePushBtn.textContent = 'Enable';
     enablePushBtn.className = 'btn btn-primary';
     testPushBtn.classList.add('hidden');
   }
@@ -104,23 +99,24 @@ function updatePushUI(enabled, hintText) {
 
 async function initServiceWorkerAndPush() {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-    updatePushUI(false, 'Browser push notifications not supported here');
+    updatePushUI(false, 'Push not supported here');
     enablePushBtn.disabled = true;
     return;
   }
 
   try {
-    swReg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-    await navigator.serviceWorker.ready;
+    const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    reg.update().catch(() => {});
+    swReg = await navigator.serviceWorker.ready;
 
     const existingSub = await swReg.pushManager.getSubscription();
     if (existingSub && Notification.permission === 'granted') {
       await syncSubscription(existingSub);
-      updatePushUI(true, 'Ready for 1-second notifications');
+      updatePushUI(true, 'Ready — vibrates on every message');
     } else if (Notification.permission === 'denied') {
-      updatePushUI(false, 'Blocked in browser site settings — allow Notifications');
+      updatePushUI(false, 'Blocked in Chrome site settings');
     } else {
-      updatePushUI(false, 'Tap Enable Notifications to receive alerts');
+      updatePushUI(false, 'Tap Enable to get notifications');
     }
   } catch (err) {
     updatePushUI(false, `SW error: ${err.message}`);
@@ -155,7 +151,7 @@ enablePushBtn.addEventListener('click', async () => {
   try {
     const permission = await Notification.requestPermission();
     if (permission !== 'granted') {
-      updatePushUI(false, 'Notification permission denied — allow in Chrome settings');
+      updatePushUI(false, 'Permission denied — allow in Chrome settings');
       return;
     }
 
@@ -168,7 +164,7 @@ enablePushBtn.addEventListener('click', async () => {
     }
 
     await syncSubscription(sub);
-    updatePushUI(true, 'Connected! Tap Test 1s Push to verify');
+    updatePushUI(true, 'Connected! Tap Test Push to verify');
   } catch (err) {
     showToast(err.message || 'Failed to subscribe for push.');
   } finally {
@@ -188,7 +184,7 @@ testPushBtn.addEventListener('click', async () => {
     if (data.sent > 0) {
       pushHint.textContent = `Test sent to ${data.sent} device(s)!`;
     } else {
-      showToast(data.reason || 'No active push subscription found. Tap Refresh Push.');
+      showToast(data.reason || 'No active push subscription. Tap Refresh.');
     }
   } catch (err) {
     showToast(err.message || 'Test push error.');
@@ -197,148 +193,57 @@ testPushBtn.addEventListener('click', async () => {
   }
 });
 
-function renderInbox() {
-  inboxPane.innerHTML = '';
-  if (!chats.length) {
-    const empty = document.createElement('div');
-    empty.className = 'empty-state';
-    empty.textContent = 'Abhi tak koi message nahi aaya. Visitor link share karein!';
-    inboxPane.appendChild(empty);
-    return;
-  }
+async function fetchMessages() {
+  try {
+    const res = await fetch(
+      `/api/messages?chatId=${encodeURIComponent(CHAT_ID)}&since=${lastTs}&markRead=1`,
+      { cache: 'no-store' }
+    );
+    if (!res.ok) return;
+    const data = await res.json();
+    const msgs = data.messages || [];
 
-  for (const chat of chats) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `chat-item${chat.chatId === activeChatId ? ' active' : ''}`;
-
-    const main = document.createElement('div');
-    main.className = 'chat-item-main';
-
-    const top = document.createElement('div');
-    top.className = 'chat-item-top';
-
-    const nameEl = document.createElement('span');
-    nameEl.className = 'chat-item-name';
-    nameEl.textContent = chat.name || 'Visitor';
-
-    const timeEl = document.createElement('span');
-    timeEl.className = 'chat-item-time';
-    timeEl.textContent = formatTime(chat.updatedAt);
-
-    top.append(nameEl, timeEl);
-
-    const preview = document.createElement('div');
-    preview.className = 'chat-item-preview';
-    preview.textContent = `${chat.lastSender === 'admin' ? 'You: ' : ''}${chat.lastMessage || ''}`;
-
-    main.append(top, preview);
-    btn.appendChild(main);
-
-    if (chat.unreadCount > 0 && chat.chatId !== activeChatId) {
-      const badge = document.createElement('span');
-      badge.className = 'unread-pill';
-      badge.textContent = String(chat.unreadCount);
-      btn.appendChild(badge);
+    if (data.totalCount === 0 && seenIds.size > 0) {
+      seenIds.clear();
+      lastTs = 0;
+      messagesEl.innerHTML = EMPTY_HTML;
+      return;
     }
 
-    btn.addEventListener('click', () => openChat(chat.chatId));
-    inboxPane.appendChild(btn);
-  }
-}
-
-async function openChat(chatId) {
-  if (!chatId) return;
-  const changed = activeChatId !== chatId;
-  activeChatId = chatId;
-
-  if (changed) {
-    activeSeenIds = new Set();
-    activeLastTs = 0;
-    messagesEl.innerHTML = '';
-  }
-
-  const chat = chats.find((c) => c.chatId === chatId);
-  if (chat) chat.unreadCount = 0;
-  threadName.textContent = chat?.name || 'Visitor';
-  threadSub.textContent = `ID: ${chatId.slice(0, 12)}`;
-  threadHeader.classList.remove('hidden');
-  adminForm.classList.remove('hidden');
-  adminBody.dataset.view = 'thread';
-
-  renderInbox();
-  await fetchActiveThread(true);
-  poller.bump();
-}
-
-async function fetchChats() {
-  const res = await fetch('/api/chats', { cache: 'no-store' });
-  if (!res.ok) return;
-  const data = await res.json();
-  chats = data.chats || [];
-
-  if (activeChatId && !chats.some((c) => c.chatId === activeChatId)) {
-    activeChatId = null;
-    threadHeader.classList.add('hidden');
-    adminForm.classList.add('hidden');
-    adminBody.dataset.view = 'inbox';
-  }
-  renderInbox();
-}
-
-async function fetchActiveThread(markRead = false) {
-  if (!activeChatId) return;
-  const url = `/api/messages?chatId=${encodeURIComponent(activeChatId)}&since=${activeLastTs}${
-    markRead ? '&markRead=1' : ''
-  }`;
-  const res = await fetch(url, { cache: 'no-store' });
-  if (!res.ok) return;
-  const data = await res.json();
-  threadName.textContent = data.name || threadName.textContent;
-  const msgs = data.messages || [];
-  if (msgs.length) {
-    appendUniqueMessages(messagesEl, activeSeenIds, msgs, 'admin');
-    activeLastTs = Math.max(activeLastTs, ...msgs.map((m) => m.createdAt || 0));
-  }
-}
-
-const poller = createAdaptivePoller(
-  async () => {
-    await fetchChats();
-    if (activeChatId) {
-      await fetchActiveThread(adminBody.dataset.view === 'thread');
+    if (msgs.length) {
+      const added = appendUniqueMessages(messagesEl, seenIds, msgs, 'admin');
+      lastTs = Math.max(lastTs, ...msgs.map((m) => m.createdAt || 0));
+      if (added > 0) {
+        poller.bump();
+      }
     }
-  },
-  { activeMs: 2000, idleMs: 6000 }
-);
+  } catch {
+    // Silent retry via poller
+  }
+}
 
-backBtn.addEventListener('click', () => {
-  adminBody.dataset.view = 'inbox';
+const poller = createAdaptivePoller(fetchMessages, {
+  activeMs: 1500,
+  idleMs: 5000,
 });
 
-deleteChatBtn.addEventListener('click', async () => {
-  if (!activeChatId) return;
-  const res = await fetch('/api/chats', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'delete', chatId: activeChatId }),
-    cache: 'no-store',
-  });
+clearBtn.addEventListener('click', async () => {
+  if (!seenIds.size) return;
+  if (!window.confirm('Saari chat clear karein?')) return;
+  const res = await fetch(
+    `/api/messages?chatId=${encodeURIComponent(CHAT_ID)}`,
+    { method: 'DELETE', cache: 'no-store' }
+  );
   if (res.ok) {
-    activeChatId = null;
-    activeSeenIds = new Set();
-    activeLastTs = 0;
-    threadHeader.classList.add('hidden');
-    adminForm.classList.add('hidden');
-    messagesEl.innerHTML = '<div class="empty-state">Chat deleted.</div>';
-    adminBody.dataset.view = 'inbox';
-    await fetchChats();
+    seenIds.clear();
+    lastTs = 0;
+    messagesEl.innerHTML = EMPTY_HTML;
   }
 });
 
 async function sendReply() {
   const text = adminInput.value.trim();
-  if (!text || !activeChatId || sending) return;
+  if (!text || sending) return;
 
   sending = true;
   adminSendBtn.disabled = true;
@@ -349,7 +254,7 @@ async function sendReply() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        chatId: activeChatId,
+        chatId: CHAT_ID,
         sender: 'admin',
         text,
       }),
@@ -361,10 +266,9 @@ async function sendReply() {
     }
     clearReply();
     if (data.message) {
-      appendUniqueMessages(messagesEl, activeSeenIds, [data.message], 'admin');
-      activeLastTs = Math.max(activeLastTs, data.message.createdAt || 0);
+      appendUniqueMessages(messagesEl, seenIds, [data.message], 'admin');
+      lastTs = Math.max(lastTs, data.message.createdAt || 0);
     }
-    await fetchChats();
     poller.bump();
   } catch (err) {
     showToast(err.message || 'Reply failed.');
@@ -382,18 +286,12 @@ adminForm.addEventListener('submit', (e) => {
 });
 
 function handleRealtimeSignal(payload) {
-  if (!payload) return;
-  if (payload.type === 'OPEN_CHAT' && payload.chatId) {
-    fetchChats().then(() => openChat(payload.chatId));
-    return;
+  if (!payload || payload.type !== 'NEW_MESSAGE') return;
+  if (payload.message) {
+    appendUniqueMessages(messagesEl, seenIds, [payload.message], 'admin');
+    lastTs = Math.max(lastTs, payload.message.createdAt || 0);
   }
-  if (payload.type === 'NEW_MESSAGE') {
-    if (payload.chatId === activeChatId && payload.message) {
-      appendUniqueMessages(messagesEl, activeSeenIds, [payload.message], 'admin');
-      activeLastTs = Math.max(activeLastTs, payload.message.createdAt || 0);
-    }
-    poller.triggerNow();
-  }
+  poller.triggerNow();
 }
 
 if ('serviceWorker' in navigator) {
@@ -424,10 +322,6 @@ async function boot() {
   }
 
   await initServiceWorkerAndPush();
-  await fetchChats();
-  if (activeChatId) {
-    await openChat(activeChatId);
-  }
   poller.start();
 }
 
