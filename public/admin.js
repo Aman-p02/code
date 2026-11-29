@@ -16,6 +16,7 @@ const tipsModal = document.getElementById('tips-modal');
 const closeTipsBtn = document.getElementById('close-tips-btn');
 
 const pushBadge = document.getElementById('push-badge');
+const tgBadge = document.getElementById('tg-badge');
 const pushHint = document.getElementById('push-hint');
 const enablePushBtn = document.getElementById('enable-push-btn');
 const testPushBtn = document.getElementById('test-push-btn');
@@ -181,8 +182,16 @@ testPushBtn.addEventListener('click', async () => {
     if (!res.ok) {
       throw new Error(data.error || 'Test push failed.');
     }
-    if (data.sent > 0) {
-      pushHint.textContent = `Test sent to ${data.sent} device(s)!`;
+    if (data.sent > 0 || data.telegram?.ok) {
+      const parts = [];
+      if (data.sent > 0) parts.push(`Push (${data.sent})`);
+      if (data.telegram?.ok) parts.push('Telegram');
+      pushHint.textContent = `Test sent: ${parts.join(' + ')}!`;
+      if (data.telegram && !data.telegram.ok && !data.telegram.skipped) {
+        showToast(`Telegram error: ${data.telegram.error || 'failed'}`);
+      }
+    } else if (data.telegram && !data.telegram.ok && !data.telegram.skipped) {
+      showToast(`Telegram error: ${data.telegram.error || 'failed'}`);
     } else {
       showToast(data.reason || 'No active push subscription. Tap Refresh.');
     }
@@ -312,6 +321,14 @@ async function boot() {
     const res = await fetch('/api/config', { cache: 'no-store' });
     const cfg = await res.json();
     vapidPublicKey = cfg.vapidPublicKey || null;
+
+    if (cfg.telegramConfigured) {
+      tgBadge.textContent = 'TG: ON';
+      tgBadge.className = 'badge badge-ok';
+    } else {
+      tgBadge.textContent = 'TG: OFF';
+      tgBadge.className = 'badge badge-warn';
+    }
 
     if (!cfg.configured && Array.isArray(cfg.missing) && cfg.missing.length) {
       setupWarning.textContent = `Netlify setup pending — set environment variables: ${cfg.missing.join(', ')}`;

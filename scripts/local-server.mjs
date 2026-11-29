@@ -69,9 +69,15 @@ export function createLocalServer({
   env = loadDotEnv(),
   store = createMemoryBlobStore(),
   sendPushFn,
+  sendTelegramFn,
 } = {}) {
   const getStoreFn = () => store;
-  const deps = sendPushFn ? { getStoreFn, sendPushFn, env } : { getStoreFn, env };
+  const deps = {
+    getStoreFn,
+    env,
+    ...(sendPushFn ? { sendPushFn } : {}),
+    ...(sendTelegramFn ? { sendTelegramFn } : {}),
+  };
 
   const routes = {
     '/api/config': createConfigHandler({ env }),

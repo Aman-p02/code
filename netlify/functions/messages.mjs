@@ -13,12 +13,14 @@ import {
   getSubscriptions,
   markChatRead,
 } from '../lib/store.mjs';
+import { sendTelegramAlert } from '../lib/telegram.mjs';
 
 const DEFAULT_CHAT_ID = 'global_chat';
 
 export function createMessagesHandler({
   getStoreFn = getChatStore,
   sendPushFn = sendPushToAdmins,
+  sendTelegramFn = sendTelegramAlert,
   env = process.env,
 } = {}) {
   return async function handleMessages(req) {
@@ -78,22 +80,34 @@ export function createMessagesHandler({
       ]);
 
       let pushResult = null;
+      let telegramResult = null;
       if (sender === 'visitor') {
-        pushResult = await sendPushFn(
-          {
-            type: 'NEW_MESSAGE',
-            title: `${summary.name} ne message bheja`,
-            body: message.text.slice(0, 140),
-            chatId,
-            senderName: summary.name,
-            message,
-            timestamp: message.createdAt,
-          },
-          { store, env, subscriptions }
-        );
+        const appUrl = `${new URL(req.url).origin}/admin.html`;
+        [pushResult, telegramResult] = await Promise.all([
+          sendPushFn(
+            {
+              type: 'NEW_MESSAGE',
+              title: `${summary.name} ne message bheja`,
+              body: message.text.slice(0, 140),
+              chatId,
+              senderName: summary.name,
+              message,
+              timestamp: message.createdAt,
+            },
+            { store, env, subscriptions }
+          ),
+          sendTelegramFn(
+            {
+              senderName: summary.name,
+              text: message.text,
+              appUrl,
+            },
+            { env }
+          ),
+        ]);
       }
 
-      return jsonResponse({ message, pushResult }, 201);
+      return jsonResponse({ message, pushResult, telegramResult }, 201);
     }
 
     if (req.method === 'DELETE') {

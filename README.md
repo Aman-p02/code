@@ -33,6 +33,9 @@ Go to **Netlify Dashboard -> Site configuration -> Environment variables** and a
 - `VAPID_PUBLIC_KEY`
 - `VAPID_PRIVATE_KEY`
 - `VAPID_SUBJECT` (e.g. `mailto:your@email.com`)
+- **Recommended for 0-1s Screen-Off Alerts on Redmi/MIUI:**
+  - `TELEGRAM_BOT_TOKEN` (from `@BotFather`)
+  - `TELEGRAM_CHAT_ID` (from `@userinfobot`, and press **Start** in your bot once!)
 
 Then trigger **Deploys -> Trigger deploy** once so the live functions read the new variables.
 

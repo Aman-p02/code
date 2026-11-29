@@ -10,6 +10,7 @@ import { createSubscribeHandler } from '../netlify/functions/subscribe.mjs';
 import { createTestPushHandler } from '../netlify/functions/test-push.mjs';
 import { sendPushToAdmins } from '../netlify/lib/push.mjs';
 import { saveSubscription, getSubscriptions } from '../netlify/lib/store.mjs';
+import { sendTelegramAlert } from '../netlify/lib/telegram.mjs';
 import { createLocalServer, createMemoryBlobStore } from '../scripts/local-server.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -19,6 +20,8 @@ const TEST_ENV = {
   VAPID_PUBLIC_KEY: 'BTestPublicKey12345',
   VAPID_PRIVATE_KEY: 'TestPrivateKey12345',
   VAPID_SUBJECT: 'mailto:admin@example.com',
+  TELEGRAM_BOT_TOKEN: '123456:TEST_BOT_TOKEN',
+  TELEGRAM_CHAT_ID: '987654321',
 };
 
 const SAMPLE_SUB = {
@@ -49,6 +52,7 @@ test('PWA manifest, PNG icons, direct single-chat page, and per-message sw.js ar
   assert.equal(adminHtml.includes('pin-screen'), false);
   assert.equal(adminHtml.includes('inbox-pane'), false);
   assert.ok(adminHtml.includes('admin-messages'));
+  assert.ok(adminHtml.includes('tg-badge'));
 
   const swJs = fs.readFileSync(path.join(ROOT_DIR, 'public', 'sw.js'), 'utf8');
   assert.ok(swJs.includes('tag: `msg-${uniqueId}`'));
@@ -56,7 +60,7 @@ test('PWA manifest, PNG icons, direct single-chat page, and per-message sw.js ar
   assert.ok(swJs.includes('vibrate:'));
 });
 
-test('config endpoint exposes public VAPID config safely without requiring login', async () => {
+test('config endpoint exposes public VAPID and Telegram status safely', async () => {
   const handler = createConfigHandler({ env: TEST_ENV });
 
   const getRes = await handler(new Request('http://localhost/api/config'));
@@ -64,32 +68,88 @@ test('config endpoint exposes public VAPID config safely without requiring login
   const cfg = await getRes.json();
   assert.equal(cfg.vapidPublicKey, TEST_ENV.VAPID_PUBLIC_KEY);
   assert.equal(cfg.configured, true);
+  assert.equal(cfg.telegramConfigured, true);
   assert.equal('privateKey' in cfg, false);
 
   const unconfigured = createConfigHandler({ env: {} });
   const missingRes = await unconfigured(new Request('http://localhost/api/config'));
   const missingCfg = await missingRes.json();
   assert.equal(missingCfg.configured, false);
+  assert.equal(missingCfg.telegramConfigured, false);
   assert.deepEqual(missingCfg.missing, ['VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY']);
 });
 
-test('every visitor message in unified chat triggers a separate push notification and supports clear', async () => {
+test('sendTelegramAlert sends formatted message and attaches HTTPS Open QuickChat button', async () => {
+  const requests = [];
+  const fakeFetch = async (url, init) => {
+    requests.push({ url, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 42 } }), {
+      status: 200,
+    });
+  };
+
+  const res = await sendTelegramAlert(
+    {
+      senderName: 'Aman',
+      text: 'Hello from laptop',
+      appUrl: 'https://example.netlify.app/admin.html',
+    },
+    { env: TEST_ENV, fetchFn: fakeFetch }
+  );
+
+  assert.equal(res.ok, true);
+  assert.equal(res.messageId, 42);
+  assert.equal(
+    requests[0].url,
+    'https://api.telegram.org/bot123456:TEST_BOT_TOKEN/sendMessage'
+  );
+  assert.equal(requests[0].body.chat_id, '987654321');
+  assert.equal(requests[0].body.text, 'Aman: Hello from laptop');
+  assert.equal(requests[0].body.disable_notification, false);
+  assert.equal(
+    requests[0].body.reply_markup.inline_keyboard[0][0].url,
+    'https://example.netlify.app/admin.html'
+  );
+
+  // HTTP localhost URL does not attach inline_keyboard button
+  await sendTelegramAlert(
+    {
+      senderName: 'Aman',
+      text: 'Local test',
+      appUrl: 'http://127.0.0.1:8888/admin.html',
+    },
+    { env: TEST_ENV, fetchFn: fakeFetch }
+  );
+  assert.equal('reply_markup' in requests[1].body, false);
+
+  // Skips gracefully when env is missing
+  const skipped = await sendTelegramAlert(
+    { senderName: 'Aman', text: 'Test' },
+    { env: {}, fetchFn: fakeFetch }
+  );
+  assert.equal(skipped.skipped, true);
+});
+
+test('every visitor message triggers both Web Push and Telegram alert in parallel', async () => {
   const store = createMemoryBlobStore();
   const pushCalls = [];
-  const fakeSendPush = async (payload) => {
-    pushCalls.push(payload);
-    return { sent: 1, failed: 0, pruned: 0 };
-  };
+  const telegramCalls = [];
 
   const messagesHandler = createMessagesHandler({
     getStoreFn: () => store,
-    sendPushFn: fakeSendPush,
+    sendPushFn: async (payload) => {
+      pushCalls.push(payload);
+      return { sent: 1, failed: 0, pruned: 0 };
+    },
+    sendTelegramFn: async (payload) => {
+      telegramCalls.push(payload);
+      return { ok: true, messageId: 1 };
+    },
     env: TEST_ENV,
   });
 
-  // First message
   const msg1Res = await messagesHandler(
-    new Request('http://localhost/api/messages', {
+    new Request('https://demo.netlify.app/api/messages', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -105,9 +165,8 @@ test('every visitor message in unified chat triggers a separate push notificatio
 
   await new Promise((resolve) => setTimeout(resolve, 5));
 
-  // Second consecutive message
   const msg2Res = await messagesHandler(
-    new Request('http://localhost/api/messages', {
+    new Request('https://demo.netlify.app/api/messages', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -120,11 +179,13 @@ test('every visitor message in unified chat triggers a separate push notificatio
   );
   assert.equal(msg2Res.status, 201);
   assert.equal(pushCalls.length, 2);
+  assert.equal(telegramCalls.length, 2);
+  assert.equal(telegramCalls[0].appUrl, 'https://demo.netlify.app/admin.html');
   assert.notEqual(pushCalls[0].message.id, pushCalls[1].message.id);
 
-  // Admin reply in same unified chat does NOT trigger admin push
+  // Admin reply does NOT trigger visitor->admin push/Telegram alert
   const replyRes = await messagesHandler(
-    new Request('http://localhost/api/messages', {
+    new Request('https://demo.netlify.app/api/messages', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sender: 'admin', text: 'Haan bataiye!' }),
@@ -132,6 +193,7 @@ test('every visitor message in unified chat triggers a separate push notificatio
   );
   assert.equal(replyRes.status, 201);
   assert.equal(pushCalls.length, 2);
+  assert.equal(telegramCalls.length, 2);
 
   // Unified poll returns all messages in room
   const allRes = await messagesHandler(new Request('http://localhost/api/messages?since=0'));
@@ -199,7 +261,7 @@ test('sendPushToAdmins uses high urgency and prunes expired 410 subscriptions', 
   assert.equal(remaining[0].endpoint, SAMPLE_SUB.endpoint);
 });
 
-test('subscribe and test-push endpoints work directly and validate subscription', async () => {
+test('subscribe and test-push endpoints work directly and report Telegram status', async () => {
   const store = createMemoryBlobStore();
   const subscribeHandler = createSubscribeHandler({ getStoreFn: () => store });
   const testPushHandler = createTestPushHandler({
@@ -208,6 +270,7 @@ test('subscribe and test-push endpoints work directly and validate subscription'
       const subs = await getSubscriptions(s);
       return { sent: subs.length, failed: 0, pruned: 0 };
     },
+    sendTelegramFn: async () => ({ ok: true, messageId: 99 }),
     env: TEST_ENV,
   });
 
@@ -227,16 +290,23 @@ test('subscribe and test-push endpoints work directly and validate subscription'
     })
   );
   assert.equal(testRes.status, 200);
-  assert.equal((await testRes.json()).sent, 1);
+  const testJson = await testRes.json();
+  assert.equal(testJson.sent, 1);
+  assert.equal(testJson.telegram.ok, true);
 });
 
 test('local HTTP server serves frontend pages and API routes end-to-end', async () => {
   const pushEvents = [];
+  const telegramEvents = [];
   const server = createLocalServer({
     env: TEST_ENV,
     sendPushFn: async (payload) => {
       pushEvents.push(payload);
       return { sent: 1, failed: 0, pruned: 0 };
+    },
+    sendTelegramFn: async (payload) => {
+      telegramEvents.push(payload);
+      return { ok: true, messageId: 7 };
     },
   });
 
@@ -270,6 +340,7 @@ test('local HTTP server serves frontend pages and API routes end-to-end', async 
     });
     assert.equal(msgRes.status, 201);
     assert.equal(pushEvents.length, 1);
+    assert.equal(telegramEvents.length, 1);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
