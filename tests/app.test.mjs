@@ -10,7 +10,8 @@ import { createSubscribeHandler } from '../netlify/functions/subscribe.mjs';
 import { createTestPushHandler } from '../netlify/functions/test-push.mjs';
 import { sendPushToAdmins } from '../netlify/lib/push.mjs';
 import { saveSubscription, getSubscriptions } from '../netlify/lib/store.mjs';
-import { sendTelegramAlert } from '../netlify/lib/telegram.mjs';
+import { EventEmitter } from 'node:events';
+import { sendTelegramAlert, postJsonIPv4 } from '../netlify/lib/telegram.mjs';
 import { createLocalServer, createMemoryBlobStore } from '../scripts/local-server.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -126,6 +127,35 @@ test('sendTelegramAlert sends privacy-safe ping and attaches HTTPS Open QuickCha
     { env: {}, fetchFn: fakeFetch }
   );
   assert.equal(skipped.skipped, true);
+});
+
+test('postJsonIPv4 forces family: 4 to prevent Netlify/Lambda IPv6 timeout', async () => {
+  const capturedOpts = [];
+  const fakeRequestFn = (opts, cb) => {
+    capturedOpts.push(opts);
+    const req = new EventEmitter();
+    req.write = () => {};
+    req.destroy = () => {};
+    req.end = () => {
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      cb(res);
+      res.emit('data', JSON.stringify({ ok: true, result: { message_id: 77 } }));
+      res.emit('end');
+    };
+    return req;
+  };
+
+  const res = await postJsonIPv4(
+    'https://api.telegram.org/bot123:ABC/sendMessage',
+    { chat_id: '987', text: 'Namaste 🙏' },
+    { requestFn: fakeRequestFn }
+  );
+
+  assert.equal(capturedOpts[0].family, 4);
+  assert.equal(capturedOpts[0].hostname, 'api.telegram.org');
+  assert.equal(res.ok, true);
+  assert.equal(res.data.result.message_id, 77);
 });
 
 test('every visitor message triggers both Web Push and Telegram alert in parallel', async () => {
