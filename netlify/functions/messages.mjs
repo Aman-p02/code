@@ -10,6 +10,7 @@ import {
   deleteChat,
   getChatMessages,
   getChatStore,
+  getSubscriptions,
   markChatRead,
 } from '../lib/store.mjs';
 
@@ -69,10 +70,12 @@ export function createMessagesHandler({
         return errorResponse('Message text cannot be empty.', 400);
       }
 
-      const { message, summary } = await appendMessage(
-        { chatId, sender, name, clientId, text },
-        store
-      );
+      const [subscriptions, { message, summary }] = await Promise.all([
+        sender === 'visitor' && sendPushFn === sendPushToAdmins
+          ? getSubscriptions(store)
+          : Promise.resolve(null),
+        appendMessage({ chatId, sender, name, clientId, text }, store),
+      ]);
 
       let pushResult = null;
       if (sender === 'visitor') {
@@ -86,7 +89,7 @@ export function createMessagesHandler({
             message,
             timestamp: message.createdAt,
           },
-          { store, env }
+          { store, env, subscriptions }
         );
       }
 

@@ -22,7 +22,7 @@ export function getServerConfigStatus(env = process.env) {
 
 export async function sendPushToAdmins(
   payload,
-  { store, pushClient = webpush, env = process.env } = {}
+  { store, pushClient = webpush, env = process.env, subscriptions: preloadedSubs = null } = {}
 ) {
   const status = getServerConfigStatus(env);
   if (!status.pushConfigured) {
@@ -34,7 +34,7 @@ export async function sendPushToAdmins(
     };
   }
 
-  const subscriptions = await getSubscriptions(store);
+  const subscriptions = preloadedSubs ?? (await getSubscriptions(store));
   if (!subscriptions.length) {
     return { sent: 0, failed: 0, pruned: 0, reason: 'No subscribed admin devices' };
   }
@@ -42,7 +42,7 @@ export async function sendPushToAdmins(
   pushClient.setVapidDetails(status.subject, status.vapidPublicKey, status.privateKey);
   const body = JSON.stringify(payload);
   const options = {
-    TTL: 60,
+    TTL: 300,
     urgency: 'high',
   };
 

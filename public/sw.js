@@ -52,8 +52,9 @@ self.addEventListener('push', (event) => {
     badge: '/icons/badge-96.png',
     tag: `msg-${uniqueId}`,
     renotify: true,
+    requireInteraction: true,
     silent: false,
-    vibrate: [300, 120, 300],
+    vibrate: [600, 150, 600, 150, 600, 150, 600],
     timestamp: data.timestamp || Date.now(),
     data: {
       url: '/admin.html',

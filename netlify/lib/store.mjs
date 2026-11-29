@@ -28,7 +28,7 @@ function sanitizeName(value, fallback) {
 }
 
 export async function appendMessage(
-  { chatId = 'global_chat', sender, name, clientId, text },
+  { chatId = 'global_chat', sender, name, clientId, text, updateIndex = false },
   store = getChatStore()
 ) {
   const cleanText = sanitizeText(text, 2000);
@@ -75,25 +75,27 @@ export async function appendMessage(
 
   await store.setJSON(chatKey, updatedChat);
 
-  const index = (await store.get(CHATS_INDEX_KEY, { type: 'json' })) || [];
-  const prevEntry = index.find((c) => c.chatId === chatId);
-  const unreadCount =
-    sender === 'visitor' ? (prevEntry?.unreadCount || 0) + 1 : 0;
-
   const summary = {
     chatId,
     name: visitorName,
     lastMessage: cleanText.slice(0, 120),
     lastSender: sender,
     updatedAt: now,
-    unreadCount,
+    unreadCount: 0,
   };
 
-  const nextIndex = [summary, ...index.filter((c) => c.chatId !== chatId)]
-    .sort((a, b) => b.updatedAt - a.updatedAt)
-    .slice(0, MAX_CHATS);
+  if (updateIndex) {
+    const index = (await store.get(CHATS_INDEX_KEY, { type: 'json' })) || [];
+    const prevEntry = index.find((c) => c.chatId === chatId);
+    summary.unreadCount =
+      sender === 'visitor' ? (prevEntry?.unreadCount || 0) + 1 : 0;
 
-  await store.setJSON(CHATS_INDEX_KEY, nextIndex);
+    const nextIndex = [summary, ...index.filter((c) => c.chatId !== chatId)]
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, MAX_CHATS);
+
+    await store.setJSON(CHATS_INDEX_KEY, nextIndex);
+  }
 
   return { message, chat: updatedChat, summary };
 }
