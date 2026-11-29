@@ -203,3 +203,84 @@ export async function removeSubscriptions(endpoints, store = getChatStore()) {
   const next = subs.filter((s) => !stale.has(s.endpoint));
   await store.setJSON(SUBS_KEY, next);
 }
+
+const TYPING_TTL_MS = 4500;
+
+function emptyState() {
+  return {
+    visitorTypingAt: 0,
+    visitorClientId: null,
+    adminTypingAt: 0,
+    visitorSeenAt: 0,
+    adminSeenAt: 0,
+  };
+}
+
+export async function getChatState(chatId = 'global_chat', store = getChatStore()) {
+  const raw = (await store.get(`state/${chatId}`, { type: 'json' })) || emptyState();
+  const now = Date.now();
+  return {
+    typing: {
+      visitor: now - (raw.visitorTypingAt || 0) < TYPING_TTL_MS,
+      visitorClientId: raw.visitorClientId || null,
+      admin: now - (raw.adminTypingAt || 0) < TYPING_TTL_MS,
+    },
+    seen: {
+      visitorSeenAt: raw.visitorSeenAt || 0,
+      adminSeenAt: raw.adminSeenAt || 0,
+    },
+  };
+}
+
+export async function updateTypingState(
+  chatId = 'global_chat',
+  { sender, clientId, active = true },
+  store = getChatStore()
+) {
+  if (sender !== 'visitor' && sender !== 'admin') {
+    throw new Error('Invalid sender role.');
+  }
+  const key = `state/${chatId}`;
+  const state = { ...emptyState(), ...((await store.get(key, { type: 'json' })) || {}) };
+  const ts = active ? Date.now() : 0;
+
+  if (sender === 'visitor') {
+    state.visitorTypingAt = ts;
+    state.visitorClientId = active && clientId ? sanitizeText(clientId, 64) : null;
+  } else {
+    state.adminTypingAt = ts;
+  }
+
+  await store.setJSON(key, state);
+  return getChatState(chatId, store);
+}
+
+export async function updateSeenState(
+  chatId = 'global_chat',
+  { reader, seenAt },
+  store = getChatStore()
+) {
+  if (reader !== 'visitor' && reader !== 'admin') {
+    throw new Error('Invalid reader role.');
+  }
+  const key = `state/${chatId}`;
+  const state = { ...emptyState(), ...((await store.get(key, { type: 'json' })) || {}) };
+  const ts = Number(seenAt) || Date.now();
+  let changed = false;
+
+  if (reader === 'visitor' && ts > (state.visitorSeenAt || 0)) {
+    state.visitorSeenAt = ts;
+    changed = true;
+  } else if (reader === 'admin' && ts > (state.adminSeenAt || 0)) {
+    state.adminSeenAt = ts;
+    changed = true;
+  }
+
+  if (changed) {
+    await store.setJSON(key, state);
+  }
+  return {
+    visitorSeenAt: state.visitorSeenAt || 0,
+    adminSeenAt: state.adminSeenAt || 0,
+  };
+}

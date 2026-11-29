@@ -60,6 +60,7 @@ test('PWA manifest, PNG icons, direct single-chat page, and per-message sw.js ar
   assert.ok(adminHtml.includes('emoji-btn'));
   assert.ok(indexHtml.includes('clear-btn'));
   assert.ok(indexHtml.includes('emoji-btn'));
+  assert.equal(indexHtml.includes('visitor-name'), false);
   assert.equal(/Aapka|bheja|likhein|bilkul|Saari/i.test(adminHtml + indexHtml), false);
 
   const swJs = fs.readFileSync(path.join(ROOT_DIR, 'public', 'sw.js'), 'utf8');
@@ -69,6 +70,8 @@ test('PWA manifest, PNG icons, direct single-chat page, and per-message sw.js ar
 
   const stylesCss = fs.readFileSync(path.join(ROOT_DIR, 'public', 'styles.css'), 'utf8');
   assert.ok(stylesCss.includes('58px + env(safe-area-inset-bottom)'));
+  assert.ok(stylesCss.includes('.msg-tick.seen'));
+  assert.ok(stylesCss.includes('.typing-dot'));
 
   const visitorJs = fs.readFileSync(path.join(ROOT_DIR, 'public', 'visitor.js'), 'utf8');
   const adminJs = fs.readFileSync(path.join(ROOT_DIR, 'public', 'admin.js'), 'utf8');
@@ -264,6 +267,59 @@ test('every visitor message triggers both Web Push and Telegram alert in paralle
     await messagesHandler(new Request('http://localhost/api/messages?since=0'))
   ).json();
   assert.equal(afterDel.totalCount, 0);
+
+  // Typing and seen state updates work for both visitor and admin
+  const typingRes = await messagesHandler(
+    new Request('http://localhost/api/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'typing',
+        sender: 'visitor',
+        clientId: 'c_laptop_1',
+        active: true,
+      }),
+    })
+  );
+  assert.equal(typingRes.status, 200);
+  const typingJson = await typingRes.json();
+  assert.equal(typingJson.typing.visitor, true);
+  assert.equal(typingJson.typing.visitorClientId, 'c_laptop_1');
+
+  const seenRes = await messagesHandler(
+    new Request('http://localhost/api/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'seen',
+        reader: 'admin',
+        seenAt: msg1Json.message.createdAt,
+      }),
+    })
+  );
+  assert.equal(seenRes.status, 200);
+  const pollState = await (
+    await messagesHandler(new Request('http://localhost/api/messages?since=0'))
+  ).json();
+  assert.equal(pollState.typing.visitor, true);
+  assert.equal(pollState.seen.adminSeenAt, msg1Json.message.createdAt);
+
+  // Sending a visitor message clears visitor typing automatically
+  await messagesHandler(
+    new Request('https://demo.netlify.app/api/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sender: 'visitor',
+        clientId: 'c_laptop_1',
+        text: 'Done typing',
+      }),
+    })
+  );
+  const afterSendState = await (
+    await messagesHandler(new Request('http://localhost/api/messages?since=0'))
+  ).json();
+  assert.equal(afterSendState.typing.visitor, false);
 });
 
 test('sendPushToAdmins uses high urgency and prunes expired 410 subscriptions', async () => {

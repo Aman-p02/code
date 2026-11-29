@@ -3,8 +3,12 @@ import {
   bindComposerAutoResize,
   bindDeviceClear,
   createAdaptivePoller,
+  createSeenReporter,
+  createTypingNotifier,
   getClearedTimestamp,
   initEmojiPicker,
+  setTypingIndicator,
+  updateReadTicks,
 } from './chat-shared.js';
 
 const CHAT_ID = 'global_chat';
@@ -18,6 +22,7 @@ const clearBtn = document.getElementById('clear-btn');
 const tipsBtn = document.getElementById('tips-btn');
 const tipsModal = document.getElementById('tips-modal');
 const closeTipsBtn = document.getElementById('close-tips-btn');
+const adminStatusText = document.getElementById('admin-status-text');
 
 const pushBadge = document.getElementById('push-badge');
 const tgBadge = document.getElementById('tg-badge');
@@ -40,6 +45,37 @@ const seenIds = new Set();
 let lastTs = getClearedTimestamp(CLEARED_AT_KEY);
 let lastServerTime = lastTs;
 let sending = false;
+
+const seenReporter = createSeenReporter({
+  reportFn: (seenAt) =>
+    fetch('/api/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'seen',
+        chatId: CHAT_ID,
+        reader: 'admin',
+        seenAt,
+      }),
+      cache: 'no-store',
+    }),
+});
+
+const typingNotifier = createTypingNotifier({
+  inputEl: adminInput,
+  sendTypingFn: (active) =>
+    fetch('/api/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'typing',
+        chatId: CHAT_ID,
+        sender: 'admin',
+        active,
+      }),
+      cache: 'no-store',
+    }),
+});
 
 function showToast(msg) {
   if (!msg) {
@@ -225,10 +261,17 @@ async function fetchMessages() {
     if (msgs.length) {
       const added = appendUniqueMessages(messagesEl, seenIds, msgs, 'admin');
       lastTs = Math.max(lastTs, ...msgs.map((m) => m.createdAt || 0));
+      seenReporter.observeIncoming(msgs, (m) => m.sender !== 'admin');
       if (added > 0) {
         poller.bump();
       }
     }
+
+    updateReadTicks(messagesEl, data.seen?.visitorSeenAt || 0);
+
+    const visitorTyping = Boolean(data.typing?.visitor);
+    setTypingIndicator(messagesEl, visitorTyping);
+    adminStatusText.textContent = visitorTyping ? 'typing...' : 'Live Chat & Alerts';
   } catch {
     // Silent retry via poller
   }
@@ -257,6 +300,7 @@ async function sendReply() {
 
   sending = true;
   adminSendBtn.disabled = true;
+  typingNotifier.clear();
   emojiPicker.classList.add('hidden');
   showToast('');
 
@@ -303,6 +347,7 @@ function handleRealtimeSignal(payload) {
   if (payload.message && payload.message.createdAt > clearedAt) {
     appendUniqueMessages(messagesEl, seenIds, [payload.message], 'admin');
     lastTs = Math.max(lastTs, payload.message.createdAt || 0);
+    seenReporter.observeIncoming([payload.message], (m) => m.sender !== 'admin');
   }
   poller.triggerNow();
 }

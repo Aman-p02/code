@@ -3,13 +3,16 @@ import {
   bindComposerAutoResize,
   bindDeviceClear,
   createAdaptivePoller,
+  createSeenReporter,
+  createTypingNotifier,
   getClearedTimestamp,
   initEmojiPicker,
+  setTypingIndicator,
+  updateReadTicks,
 } from './chat-shared.js';
 
 const CHAT_ID = 'global_chat';
 const CLIENT_ID_KEY = 'quickchat_client_id';
-const NAME_KEY = 'quickchat_visitor_name';
 const CLEARED_AT_KEY = 'quickchat_visitor_cleared_at';
 const EMPTY_HTML = '<div class="empty-state">Send a message below to start chatting.</div>';
 
@@ -32,7 +35,6 @@ function getOrCreateClientId() {
 }
 
 const clientId = getOrCreateClientId();
-const nameInput = document.getElementById('visitor-name');
 const clearBtn = document.getElementById('clear-btn');
 const messagesEl = document.getElementById('messages');
 const form = document.getElementById('chat-form');
@@ -51,9 +53,36 @@ let sending = false;
 const isMyMessage = (msg) =>
   msg.clientId ? msg.clientId === clientId : msg.sender === 'visitor';
 
-nameInput.value = localStorage.getItem(NAME_KEY) || '';
-nameInput.addEventListener('input', () => {
-  localStorage.setItem(NAME_KEY, nameInput.value.trim());
+const seenReporter = createSeenReporter({
+  reportFn: (seenAt) =>
+    fetch('/api/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'seen',
+        chatId: CHAT_ID,
+        reader: 'visitor',
+        seenAt,
+      }),
+      cache: 'no-store',
+    }),
+});
+
+const typingNotifier = createTypingNotifier({
+  inputEl,
+  sendTypingFn: (active) =>
+    fetch('/api/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'typing',
+        chatId: CHAT_ID,
+        sender: 'visitor',
+        clientId,
+        active,
+      }),
+      cache: 'no-store',
+    }),
 });
 
 function showError(msg) {
@@ -82,10 +111,23 @@ async function fetchMessages() {
     if (msgs.length) {
       const added = appendUniqueMessages(messagesEl, seenIds, msgs, 'visitor', isMyMessage);
       lastTs = Math.max(lastTs, ...msgs.map((m) => m.createdAt || 0));
+      seenReporter.observeIncoming(msgs, (m) => !isMyMessage(m));
       if (added > 0) {
         poller.bump();
       }
     }
+
+    updateReadTicks(messagesEl, data.seen?.adminSeenAt || 0);
+
+    const otherTyping = Boolean(
+      data.typing?.admin ||
+        (data.typing?.visitor && data.typing?.visitorClientId !== clientId)
+    );
+    setTypingIndicator(messagesEl, otherTyping);
+    if (!sending) {
+      statusText.textContent = otherTyping ? 'typing...' : 'Instant reply mode';
+    }
+
     showError('');
   } catch {
     showError('Network issue — retrying...');
@@ -115,6 +157,7 @@ async function sendMessage() {
 
   sending = true;
   sendBtn.disabled = true;
+  typingNotifier.clear();
   emojiPicker.classList.add('hidden');
   statusText.textContent = 'Sending...';
   showError('');
@@ -127,7 +170,7 @@ async function sendMessage() {
         chatId: CHAT_ID,
         sender: 'visitor',
         clientId,
-        name: nameInput.value.trim() || 'Visitor',
+        name: 'Visitor',
         text,
       }),
     });

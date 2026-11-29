@@ -18,6 +18,7 @@ export function appendUniqueMessages(
   const emptyEl = container.querySelector('.empty-state');
   if (emptyEl) emptyEl.remove();
 
+  const typingEl = container.querySelector('.typing-row');
   const wasNearBottom =
     container.scrollHeight - container.scrollTop - container.clientHeight < 90;
 
@@ -29,6 +30,7 @@ export function appendUniqueMessages(
     const isOut = isSelfFn(msg);
     const row = document.createElement('div');
     row.className = `msg-row ${isOut ? 'out' : 'in'}`;
+    row.dataset.createdAt = String(msg.createdAt || 0);
 
     const bubble = document.createElement('div');
     bubble.className = 'msg-bubble';
@@ -36,10 +38,23 @@ export function appendUniqueMessages(
 
     const meta = document.createElement('div');
     meta.className = 'msg-meta';
-    meta.textContent = `${isOut ? 'You' : msg.name || 'Reply'} • ${formatTime(msg.createdAt)}`;
+    const metaLabel = document.createElement('span');
+    metaLabel.textContent = `${isOut ? 'You' : msg.name || 'Reply'} • ${formatTime(msg.createdAt)}`;
+    meta.appendChild(metaLabel);
+
+    if (isOut) {
+      const tick = document.createElement('span');
+      tick.className = 'msg-tick';
+      tick.textContent = '✓';
+      meta.appendChild(tick);
+    }
 
     row.append(bubble, meta);
-    container.appendChild(row);
+    if (typingEl) {
+      container.insertBefore(row, typingEl);
+    } else {
+      container.appendChild(row);
+    }
     added += 1;
   }
 
@@ -48,6 +63,120 @@ export function appendUniqueMessages(
   }
 
   return added;
+}
+
+export function updateReadTicks(container, seenAt) {
+  const seenTs = Number(seenAt) || 0;
+  if (!seenTs) return;
+  const rows = container.querySelectorAll('.msg-row.out');
+  for (const row of rows) {
+    const createdAt = Number(row.dataset.createdAt || '0');
+    if (createdAt && createdAt <= seenTs) {
+      const tick = row.querySelector('.msg-tick');
+      if (tick && !tick.classList.contains('seen')) {
+        tick.textContent = '✓✓';
+        tick.classList.add('seen');
+      }
+    }
+  }
+}
+
+export function setTypingIndicator(container, isTyping) {
+  const existing = container.querySelector('.typing-row');
+  if (!isTyping) {
+    if (existing) existing.remove();
+    return;
+  }
+  if (existing) return;
+
+  const wasNearBottom =
+    container.scrollHeight - container.scrollTop - container.clientHeight < 90;
+
+  const row = document.createElement('div');
+  row.className = 'msg-row in typing-row';
+
+  const bubble = document.createElement('div');
+  bubble.className = 'msg-bubble typing-bubble';
+  for (let i = 0; i < 3; i += 1) {
+    const dot = document.createElement('span');
+    dot.className = 'typing-dot';
+    bubble.appendChild(dot);
+  }
+  row.appendChild(bubble);
+  container.appendChild(row);
+
+  if (wasNearBottom) {
+    container.scrollTop = container.scrollHeight;
+  }
+}
+
+export function createTypingNotifier({ inputEl, sendTypingFn }) {
+  let lastSentAt = 0;
+  let wasTyping = false;
+  let idleTimer = null;
+
+  const sendState = (active) => {
+    wasTyping = active;
+    lastSentAt = active ? Date.now() : 0;
+    sendTypingFn(active).catch(() => {});
+  };
+
+  inputEl.addEventListener('input', () => {
+    const hasText = Boolean(inputEl.value.trim());
+    if (!hasText) {
+      clearTimeout(idleTimer);
+      if (wasTyping) sendState(false);
+      return;
+    }
+
+    const now = Date.now();
+    if (!wasTyping || now - lastSentAt > 2500) {
+      sendState(true);
+    }
+
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      if (wasTyping) sendState(false);
+    }, 3500);
+  });
+
+  inputEl.addEventListener('blur', () => {
+    clearTimeout(idleTimer);
+    if (wasTyping) sendState(false);
+  });
+
+  return {
+    clear() {
+      clearTimeout(idleTimer);
+      wasTyping = false;
+      lastSentAt = 0;
+    },
+  };
+}
+
+export function createSeenReporter({ reportFn }) {
+  let lastReported = 0;
+  let latestIncoming = 0;
+
+  const flush = () => {
+    if (document.hidden || latestIncoming <= lastReported) return;
+    lastReported = latestIncoming;
+    reportFn(latestIncoming).catch(() => {});
+  };
+
+  document.addEventListener('visibilitychange', flush);
+  window.addEventListener('focus', flush);
+
+  return {
+    observeIncoming(messages, isIncomingFn) {
+      for (const msg of messages || []) {
+        if (msg && isIncomingFn(msg) && (msg.createdAt || 0) > latestIncoming) {
+          latestIncoming = msg.createdAt;
+        }
+      }
+      flush();
+    },
+  };
 }
 
 export function bindComposerAutoResize(textarea, onSubmit) {

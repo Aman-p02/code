@@ -9,9 +9,12 @@ import {
   appendMessage,
   deleteChat,
   getChatMessages,
+  getChatState,
   getChatStore,
   getSubscriptions,
   markChatRead,
+  updateSeenState,
+  updateTypingState,
 } from '../lib/store.mjs';
 import { sendTelegramAlert } from '../lib/telegram.mjs';
 
@@ -36,13 +39,15 @@ export function createMessagesHandler({
         return errorResponse('Valid chatId is required.', 400);
       }
 
-      if (markRead) {
-        await markChatRead(chatId, store);
-      }
+      const [result, state] = await Promise.all([
+        getChatMessages(chatId, since, store),
+        getChatState(chatId, store),
+        markRead ? markChatRead(chatId, store) : Promise.resolve(),
+      ]);
 
-      const result = await getChatMessages(chatId, since, store);
       return jsonResponse({
         ...result,
+        ...state,
         serverTime: Date.now(),
       });
     }
@@ -54,14 +59,38 @@ export function createMessagesHandler({
       }
 
       const {
+        action = 'message',
         chatId = DEFAULT_CHAT_ID,
         sender,
+        reader,
         name,
         clientId,
         text,
+        active,
+        seenAt,
       } = body;
       if (!isValidChatId(chatId)) {
         return errorResponse('Valid chatId is required.', 400);
+      }
+
+      if (action === 'typing') {
+        if (sender !== 'visitor' && sender !== 'admin') {
+          return errorResponse('Sender must be visitor or admin.', 400);
+        }
+        const state = await updateTypingState(
+          chatId,
+          { sender, clientId, active: active !== false },
+          store
+        );
+        return jsonResponse(state);
+      }
+
+      if (action === 'seen') {
+        if (reader !== 'visitor' && reader !== 'admin') {
+          return errorResponse('Reader must be visitor or admin.', 400);
+        }
+        const seen = await updateSeenState(chatId, { reader, seenAt }, store);
+        return jsonResponse({ seen });
       }
 
       if (sender !== 'visitor' && sender !== 'admin') {
@@ -93,6 +122,12 @@ export function createMessagesHandler({
 
       let pushResult = null;
       let telegramResult = null;
+      const clearTypingPromise = updateTypingState(
+        chatId,
+        { sender, clientId, active: false },
+        store
+      );
+
       if (sender === 'visitor') {
         [pushResult, telegramResult] = await Promise.all([
           sendPushFn(
@@ -108,7 +143,10 @@ export function createMessagesHandler({
             { store, env, subscriptions }
           ),
           telegramPromise,
+          clearTypingPromise,
         ]);
+      } else {
+        await clearTypingPromise;
       }
 
       return jsonResponse({ message, pushResult, telegramResult }, 201);

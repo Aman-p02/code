@@ -170,38 +170,6 @@ textarea {
   background: #1f1f24;
 }
 
-.name-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 14px;
-  background: var(--surface-alt);
-  border-bottom: 1px solid var(--border);
-  font-size: 13px;
-  flex-shrink: 0;
-}
-
-.name-bar label {
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.name-bar input {
-  flex: 1;
-  min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 6px 10px;
-  background: var(--bg);
-  color: var(--text);
-  font-size: 13px;
-  outline: none;
-}
-
-.name-bar input:focus {
-  border-color: var(--primary);
-}
-
 .push-banner {
   display: flex;
   align-items: center;
@@ -301,10 +269,59 @@ textarea {
 }
 
 .msg-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 11px;
   color: var(--muted);
   margin-top: 3px;
   padding: 0 4px;
+}
+
+.msg-tick {
+  font-size: 12px;
+  line-height: 1;
+  letter-spacing: -2px;
+  color: var(--muted);
+}
+
+.msg-tick.seen {
+  color: #38bdf8;
+  font-weight: 700;
+}
+
+.typing-bubble {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 12px 15px;
+}
+
+.typing-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+  animation: typingBounce 1.2s infinite ease-in-out;
+}
+
+.typing-dot:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.typing-dot:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes typingBounce {
+  0%, 60%, 100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  30% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
 }
 
 .composer-wrap {
