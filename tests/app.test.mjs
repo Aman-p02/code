@@ -66,6 +66,9 @@ test('PWA manifest, PNG icons, direct single-chat page, and per-message sw.js ar
   assert.ok(swJs.includes('tag: `msg-${uniqueId}`'));
   assert.ok(swJs.includes('renotify: true'));
   assert.ok(swJs.includes('vibrate:'));
+
+  const stylesCss = fs.readFileSync(path.join(ROOT_DIR, 'public', 'styles.css'), 'utf8');
+  assert.ok(stylesCss.includes('58px + env(safe-area-inset-bottom)'));
 });
 
 test('config endpoint exposes public VAPID and Telegram status safely', async () => {

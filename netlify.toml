@@ -30,4 +30,9 @@
   [headers.values]
     Cache-Control = "no-cache"
 
+[[headers]]
+  for = "/*.css"
+  [headers.values]
+    Cache-Control = "no-cache"
+
 
