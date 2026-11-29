@@ -21,7 +21,7 @@ export function createTestPushHandler({
         {
           type: 'TEST_NOTIFICATION',
           title: 'QuickChat Push Ready!',
-          body: 'Instant notification bilkul sahi kaam kar rahi hai.',
+          body: 'Instant push notifications are working properly.',
           chatId: null,
           timestamp: Date.now(),
         },
@@ -30,7 +30,7 @@ export function createTestPushHandler({
       sendTelegramFn(
         {
           title: 'QuickChat Test Alert',
-          body: 'Telegram instant lock-screen notification bilkul sahi kaam kar rahi hai!',
+          body: 'Telegram instant lock-screen alerts are working properly!',
           appUrl,
         },
         { env }

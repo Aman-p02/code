@@ -50,10 +50,17 @@ test('PWA manifest, PNG icons, direct single-chat page, and per-message sw.js ar
   }
 
   const adminHtml = fs.readFileSync(path.join(ROOT_DIR, 'public', 'admin.html'), 'utf8');
+  const indexHtml = fs.readFileSync(path.join(ROOT_DIR, 'public', 'index.html'), 'utf8');
+  assert.equal(manifest.background_color, '#000000');
   assert.equal(adminHtml.includes('pin-screen'), false);
   assert.equal(adminHtml.includes('inbox-pane'), false);
   assert.ok(adminHtml.includes('admin-messages'));
   assert.ok(adminHtml.includes('tg-badge'));
+  assert.ok(adminHtml.includes('clear-btn'));
+  assert.ok(adminHtml.includes('emoji-btn'));
+  assert.ok(indexHtml.includes('clear-btn'));
+  assert.ok(indexHtml.includes('emoji-btn'));
+  assert.equal(/Aapka|bheja|likhein|bilkul|Saari/i.test(adminHtml + indexHtml), false);
 
   const swJs = fs.readFileSync(path.join(ROOT_DIR, 'public', 'sw.js'), 'utf8');
   assert.ok(swJs.includes('tag: `msg-${uniqueId}`'));

@@ -87,7 +87,7 @@ export function createMessagesHandler({
           sendPushFn(
             {
               type: 'NEW_MESSAGE',
-              title: `${summary.name} ne message bheja`,
+              title: `New message from ${summary.name}`,
               body: message.text.slice(0, 140),
               chatId,
               senderName: summary.name,

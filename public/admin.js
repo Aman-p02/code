@@ -2,11 +2,12 @@ import {
   appendUniqueMessages,
   bindComposerAutoResize,
   createAdaptivePoller,
+  initEmojiPicker,
 } from './chat-shared.js';
 
 const CHAT_ID = 'global_chat';
 const EMPTY_HTML =
-  '<div class="empty-state">Abhi tak koi message nahi hai. Koi message aate hi yahan seedha dikhega aur phone vibrate hoga!</div>';
+  '<div class="empty-state">No messages yet. Incoming messages will appear here.</div>';
 
 const setupWarning = document.getElementById('setup-warning');
 const installBtn = document.getElementById('install-btn');
@@ -26,6 +27,8 @@ const messagesEl = document.getElementById('admin-messages');
 const adminForm = document.getElementById('admin-form');
 const adminInput = document.getElementById('admin-input');
 const adminSendBtn = document.getElementById('admin-send-btn');
+const emojiBtn = document.getElementById('emoji-btn');
+const emojiPicker = document.getElementById('emoji-picker');
 
 let vapidPublicKey = null;
 let swReg = null;
@@ -113,7 +116,7 @@ async function initServiceWorkerAndPush() {
     const existingSub = await swReg.pushManager.getSubscription();
     if (existingSub && Notification.permission === 'granted') {
       await syncSubscription(existingSub);
-      updatePushUI(true, 'Ready — vibrates on every message');
+      updatePushUI(true, 'Ready — instant alerts enabled');
     } else if (Notification.permission === 'denied') {
       updatePushUI(false, 'Blocked in Chrome site settings');
     } else {
@@ -238,7 +241,7 @@ const poller = createAdaptivePoller(fetchMessages, {
 
 clearBtn.addEventListener('click', async () => {
   if (!seenIds.size) return;
-  if (!window.confirm('Saari chat clear karein?')) return;
+  if (!window.confirm('Clear all chat messages?')) return;
   const res = await fetch(
     `/api/messages?chatId=${encodeURIComponent(CHAT_ID)}`,
     { method: 'DELETE', cache: 'no-store' }
@@ -256,6 +259,7 @@ async function sendReply() {
 
   sending = true;
   adminSendBtn.disabled = true;
+  emojiPicker.classList.add('hidden');
   showToast('');
 
   try {
@@ -288,6 +292,7 @@ async function sendReply() {
   }
 }
 
+initEmojiPicker({ buttonEl: emojiBtn, pickerEl: emojiPicker, inputEl: adminInput });
 const clearReply = bindComposerAutoResize(adminInput, sendReply);
 adminForm.addEventListener('submit', (e) => {
   e.preventDefault();

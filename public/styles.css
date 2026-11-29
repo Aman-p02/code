@@ -1,20 +1,21 @@
 :root {
-  --bg: #eef2f6;
-  --surface: #ffffff;
-  --surface-alt: #f8fafc;
-  --border: #e2e8f0;
-  --text: #0f172a;
-  --muted: #64748b;
-  --primary: #059669;
-  --primary-dark: #047857;
-  --primary-soft: #d1fae5;
-  --bubble-out: #059669;
+  --bg: #000000;
+  --surface: #09090b;
+  --surface-alt: #121215;
+  --topbar: #111317;
+  --border: #27272a;
+  --text: #f4f4f5;
+  --muted: #a1a1aa;
+  --primary: #10b981;
+  --primary-dark: #059669;
+  --primary-soft: rgba(16, 185, 129, 0.16);
+  --bubble-out: #065f46;
   --bubble-out-text: #ffffff;
-  --bubble-in: #f1f5f9;
-  --bubble-in-text: #0f172a;
-  --danger: #dc2626;
-  --warning-bg: #fef3c7;
-  --warning-text: #92400e;
+  --bubble-in: #18181b;
+  --bubble-in-text: #f4f4f5;
+  --danger: #f87171;
+  --warning-bg: rgba(245, 158, 11, 0.15);
+  --warning-text: #fcd34d;
   --radius: 16px;
 }
 
@@ -31,12 +32,14 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   background: var(--bg);
   color: var(--text);
+  color-scheme: dark;
 }
 
 button,
 input,
 textarea {
   font: inherit;
+  color: var(--text);
 }
 
 .hidden {
@@ -50,11 +53,7 @@ textarea {
   display: flex;
   flex-direction: column;
   background: var(--surface);
-  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
-}
-
-.app-shell.admin-shell {
-  max-width: 960px;
+  position: relative;
 }
 
 @media (min-width: 600px) {
@@ -64,6 +63,7 @@ textarea {
     border-radius: var(--radius);
     overflow: hidden;
     border: 1px solid var(--border);
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.65);
   }
 }
 
@@ -73,8 +73,9 @@ textarea {
   justify-content: space-between;
   gap: 10px;
   padding: 12px 16px;
-  background: var(--primary);
-  color: #ffffff;
+  background: var(--topbar);
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
   flex-shrink: 0;
 }
 
@@ -89,7 +90,8 @@ textarea {
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.2);
+  background: var(--primary-dark);
+  color: #ffffff;
   display: grid;
   place-items: center;
   font-weight: 700;
@@ -104,7 +106,7 @@ textarea {
 
 .topbar-sub {
   font-size: 12px;
-  opacity: 0.9;
+  color: var(--muted);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -114,7 +116,7 @@ textarea {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #86efac;
+  background: #34d399;
   display: inline-block;
 }
 
@@ -141,21 +143,21 @@ textarea {
 }
 
 .btn-primary {
-  background: var(--primary);
+  background: var(--primary-dark);
   color: #ffffff;
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: var(--primary-dark);
+  background: var(--primary);
 }
 
 .btn-ghost {
-  background: rgba(255, 255, 255, 0.18);
-  color: #ffffff;
+  background: #27272a;
+  color: var(--text);
 }
 
 .btn-ghost:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.28);
+  background: #3f3f46;
 }
 
 .btn-light {
@@ -164,10 +166,8 @@ textarea {
   border: 1px solid var(--border);
 }
 
-.btn-danger-ghost {
-  background: transparent;
-  color: var(--danger);
-  padding: 6px 8px;
+.btn-light:hover:not(:disabled) {
+  background: #1f1f24;
 }
 
 .name-bar {
@@ -192,8 +192,14 @@ textarea {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 6px 10px;
-  background: var(--surface);
+  background: var(--bg);
+  color: var(--text);
   font-size: 13px;
+  outline: none;
+}
+
+.name-bar input:focus {
+  border-color: var(--primary);
 }
 
 .push-banner {
@@ -212,7 +218,8 @@ textarea {
 .push-status {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  flex-wrap: wrap;
   font-weight: 600;
 }
 
@@ -228,7 +235,7 @@ textarea {
 
 .badge-ok {
   background: var(--primary-soft);
-  color: var(--primary-dark);
+  color: #6ee7b7;
 }
 
 .badge-warn {
@@ -243,7 +250,7 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  background: #f8fafc;
+  background: var(--bg);
 }
 
 .empty-state {
@@ -300,14 +307,66 @@ textarea {
   padding: 0 4px;
 }
 
+.composer-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.emoji-popover {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(100% + 8px);
+  background: var(--topbar);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 10px;
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 4px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.7);
+  z-index: 20;
+}
+
+.emoji-item {
+  border: none;
+  background: transparent;
+  font-size: 22px;
+  line-height: 1;
+  padding: 6px 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.emoji-item:hover,
+.emoji-item:active {
+  background: #27272a;
+}
+
 .composer {
   display: flex;
   align-items: flex-end;
   gap: 8px;
   padding: 10px 12px;
-  background: var(--surface);
+  background: var(--topbar);
   border-top: 1px solid var(--border);
+}
+
+.emoji-btn {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  font-size: 20px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
   flex-shrink: 0;
+}
+
+.emoji-btn:hover {
+  background: #27272a;
 }
 
 .composer textarea {
@@ -319,13 +378,13 @@ textarea {
   max-height: 120px;
   min-height: 42px;
   outline: none;
-  background: var(--surface-alt);
+  background: var(--bg);
+  color: var(--text);
   line-height: 1.35;
 }
 
 .composer textarea:focus {
   border-color: var(--primary);
-  background: var(--surface);
 }
 
 .send-btn {
@@ -333,11 +392,15 @@ textarea {
   padding: 0 18px;
   border-radius: 21px;
   border: none;
-  background: var(--primary);
+  background: var(--primary-dark);
   color: #ffffff;
   font-weight: 600;
   cursor: pointer;
   flex-shrink: 0;
+}
+
+.send-btn:hover:not(:disabled) {
+  background: var(--primary);
 }
 
 .send-btn:disabled {
@@ -357,7 +420,7 @@ textarea {
 .tip-modal {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.55);
+  background: rgba(0, 0, 0, 0.78);
   display: grid;
   place-items: center;
   padding: 16px;
@@ -367,10 +430,11 @@ textarea {
 .tip-card {
   width: 100%;
   max-width: 440px;
-  background: var(--surface);
+  background: var(--topbar);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 20px;
-  box-shadow: 0 20px 40px rgba(15, 23, 42, 0.25);
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.75);
 }
 
 .tip-card h3 {
@@ -382,4 +446,9 @@ textarea {
   padding-left: 18px;
   font-size: 14px;
   line-height: 1.6;
+  color: var(--muted);
+}
+
+.tip-card strong {
+  color: var(--text);
 }

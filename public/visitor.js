@@ -2,11 +2,13 @@ import {
   appendUniqueMessages,
   bindComposerAutoResize,
   createAdaptivePoller,
+  initEmojiPicker,
 } from './chat-shared.js';
 
 const CHAT_ID = 'global_chat';
 const CLIENT_ID_KEY = 'quickchat_client_id';
 const NAME_KEY = 'quickchat_visitor_name';
+const EMPTY_HTML = '<div class="empty-state">Send a message below to start chatting.</div>';
 
 function generateClientId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -28,10 +30,13 @@ function getOrCreateClientId() {
 
 const clientId = getOrCreateClientId();
 const nameInput = document.getElementById('visitor-name');
+const clearBtn = document.getElementById('clear-btn');
 const messagesEl = document.getElementById('messages');
 const form = document.getElementById('chat-form');
 const inputEl = document.getElementById('message-input');
 const sendBtn = document.getElementById('send-btn');
+const emojiBtn = document.getElementById('emoji-btn');
+const emojiPicker = document.getElementById('emoji-picker');
 const errorToast = document.getElementById('error-toast');
 const statusText = document.getElementById('status-text');
 
@@ -70,8 +75,7 @@ async function fetchMessages() {
     if (data.totalCount === 0 && seenIds.size > 0) {
       seenIds.clear();
       lastTs = 0;
-      messagesEl.innerHTML =
-        '<div class="empty-state">Hi! Apna message neeche likh kar bhejein — turant mobile par notification chala jayega.</div>';
+      messagesEl.innerHTML = EMPTY_HTML;
       return;
     }
 
@@ -93,12 +97,27 @@ const poller = createAdaptivePoller(fetchMessages, {
   idleMs: 5000,
 });
 
+clearBtn.addEventListener('click', async () => {
+  if (!seenIds.size) return;
+  if (!window.confirm('Clear all chat messages?')) return;
+  const res = await fetch(
+    `/api/messages?chatId=${encodeURIComponent(CHAT_ID)}`,
+    { method: 'DELETE', cache: 'no-store' }
+  );
+  if (res.ok) {
+    seenIds.clear();
+    lastTs = 0;
+    messagesEl.innerHTML = EMPTY_HTML;
+  }
+});
+
 async function sendMessage() {
   const text = inputEl.value.trim();
   if (!text || sending) return;
 
   sending = true;
   sendBtn.disabled = true;
+  emojiPicker.classList.add('hidden');
   statusText.textContent = 'Sending...';
   showError('');
 
@@ -137,6 +156,7 @@ async function sendMessage() {
   }
 }
 
+initEmojiPicker({ buttonEl: emojiBtn, pickerEl: emojiPicker, inputEl });
 const clearComposer = bindComposerAutoResize(inputEl, sendMessage);
 form.addEventListener('submit', (e) => {
   e.preventDefault();

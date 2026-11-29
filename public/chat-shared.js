@@ -70,6 +70,48 @@ export function bindComposerAutoResize(textarea, onSubmit) {
   };
 }
 
+const EMOJIS = [
+  '😀', '😂', '😊', '😍', '🥰', '😎', '🤔', '😅',
+  '😉', '🤗', '🤩', '🥳', '😭', '😡', '😴', '👀',
+  '👍', '👎', '👌', '🙏', '🤝', '🙌', '❤️', '🔥',
+  '✨', '🎉', '💯', '✅', '❌', '⚡', '🌟', '💬',
+];
+
+export function initEmojiPicker({ buttonEl, pickerEl, inputEl }) {
+  if (!buttonEl || !pickerEl || !inputEl) return;
+
+  pickerEl.innerHTML = '';
+  for (const emoji of EMOJIS) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'emoji-item';
+    item.textContent = emoji;
+    item.addEventListener('click', () => {
+      const start = inputEl.selectionStart ?? inputEl.value.length;
+      const end = inputEl.selectionEnd ?? inputEl.value.length;
+      const before = inputEl.value.slice(0, start);
+      const after = inputEl.value.slice(end);
+      inputEl.value = `${before}${emoji}${after}`;
+      const cursor = start + emoji.length;
+      inputEl.setSelectionRange(cursor, cursor);
+      inputEl.dispatchEvent(new Event('input'));
+      inputEl.focus();
+    });
+    pickerEl.appendChild(item);
+  }
+
+  buttonEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    pickerEl.classList.toggle('hidden');
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!pickerEl.contains(e.target) && e.target !== buttonEl) {
+      pickerEl.classList.add('hidden');
+    }
+  });
+}
+
 export function createAdaptivePoller(task, { activeMs = 1500, idleMs = 5000 } = {}) {
   let timerId = null;
   let lastActivity = Date.now();

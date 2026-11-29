@@ -1,13 +1,13 @@
 {
-  "name": "QuickChat Admin",
+  "name": "QuickChat",
   "short_name": "QuickChat",
-  "description": "Lightweight instant chat inbox with 1-second push notifications",
+  "description": "Lightweight instant chat with live push notifications",
   "start_url": "/admin.html",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#0b141a",
-  "theme_color": "#059669",
+  "background_color": "#000000",
+  "theme_color": "#000000",
   "icons": [
     {
       "src": "/icons/icon-192.png",
