@@ -1,0 +1,256 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { createConfigHandler } from '../netlify/functions/config.mjs';
+import { createMessagesHandler } from '../netlify/functions/messages.mjs';
+import { createChatsHandler } from '../netlify/functions/chats.mjs';
+import { createSubscribeHandler } from '../netlify/functions/subscribe.mjs';
+import { createTestPushHandler } from '../netlify/functions/test-push.mjs';
+import { sendPushToAdmins } from '../netlify/lib/push.mjs';
+import { saveSubscription, getSubscriptions } from '../netlify/lib/store.mjs';
+import { createLocalServer, createMemoryBlobStore } from '../scripts/local-server.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT_DIR = path.resolve(__dirname, '..');
+
+const TEST_ENV = {
+  VAPID_PUBLIC_KEY: 'BTestPublicKey12345',
+  VAPID_PRIVATE_KEY: 'TestPrivateKey12345',
+  VAPID_SUBJECT: 'mailto:admin@example.com',
+};
+
+const SAMPLE_SUB = {
+  endpoint: 'https://fcm.googleapis.com/fcm/send/sample-device-token',
+  expirationTime: null,
+  keys: {
+    p256dh: 'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM',
+    auth: 'tBHItJI5svbpez7KI4CCXg',
+  },
+};
+
+test('PWA manifest, PNG icons, and no-login admin page are valid', () => {
+  const manifestPath = path.join(ROOT_DIR, 'public', 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+
+  assert.equal(manifest.start_url, '/admin.html');
+  assert.equal(manifest.display, 'standalone');
+  assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 2);
+
+  for (const icon of manifest.icons) {
+    const iconFile = path.join(ROOT_DIR, 'public', icon.src.replace(/^\//, ''));
+    assert.ok(fs.existsSync(iconFile), `Missing icon: ${iconFile}`);
+    const bytes = fs.readFileSync(iconFile);
+    assert.deepEqual(bytes.subarray(0, 4), Buffer.from([137, 80, 78, 71]), 'Icon must be PNG');
+  }
+
+  const adminHtml = fs.readFileSync(path.join(ROOT_DIR, 'public', 'admin.html'), 'utf8');
+  assert.equal(adminHtml.includes('pin-screen'), false);
+});
+
+test('config endpoint exposes public VAPID config safely without requiring login', async () => {
+  const handler = createConfigHandler({ env: TEST_ENV });
+
+  const getRes = await handler(new Request('http://localhost/api/config'));
+  assert.equal(getRes.status, 200);
+  const cfg = await getRes.json();
+  assert.equal(cfg.vapidPublicKey, TEST_ENV.VAPID_PUBLIC_KEY);
+  assert.equal(cfg.configured, true);
+  assert.equal('privateKey' in cfg, false);
+
+  const unconfigured = createConfigHandler({ env: {} });
+  const missingRes = await unconfigured(new Request('http://localhost/api/config'));
+  const missingCfg = await missingRes.json();
+  assert.equal(missingCfg.configured, false);
+  assert.deepEqual(missingCfg.missing, ['VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY']);
+});
+
+test('visitor message triggers push notification and PWA can reply directly without login', async () => {
+  const store = createMemoryBlobStore();
+  const pushCalls = [];
+  const fakeSendPush = async (payload) => {
+    pushCalls.push(payload);
+    return { sent: 1, failed: 0, pruned: 0 };
+  };
+
+  const messagesHandler = createMessagesHandler({
+    getStoreFn: () => store,
+    sendPushFn: fakeSendPush,
+    env: TEST_ENV,
+  });
+  const chatsHandler = createChatsHandler({
+    getStoreFn: () => store,
+  });
+
+  const chatId = 'v_test1234567890';
+  const visitorRes = await messagesHandler(
+    new Request('http://localhost/api/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chatId,
+        sender: 'visitor',
+        name: 'Aman',
+        text: 'Hello! Urgent help chahiye.',
+      }),
+    })
+  );
+
+  assert.equal(visitorRes.status, 201);
+  const visitorJson = await visitorRes.json();
+  assert.equal(visitorJson.message.text, 'Hello! Urgent help chahiye.');
+  assert.equal(pushCalls.length, 1);
+  assert.equal(pushCalls[0].chatId, chatId);
+  assert.equal(pushCalls[0].title, 'Aman ne message bheja');
+
+  // Direct inbox read without login shows 1 unread message
+  const inboxRes = await chatsHandler(new Request('http://localhost/api/chats'));
+  assert.equal(inboxRes.status, 200);
+  const inbox = await inboxRes.json();
+  assert.equal(inbox.chats.length, 1);
+  assert.equal(inbox.chats[0].unreadCount, 1);
+
+  // Direct reply without login clears unreadCount and does NOT send admin push
+  const replyRes = await messagesHandler(
+    new Request('http://localhost/api/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chatId, sender: 'admin', text: 'Haan bataiye!' }),
+    })
+  );
+  assert.equal(replyRes.status, 201);
+  assert.equal(pushCalls.length, 1);
+
+  const inboxAfter = await (await chatsHandler(new Request('http://localhost/api/chats'))).json();
+  assert.equal(inboxAfter.chats[0].unreadCount, 0);
+
+  // Incremental polling returns only messages after visitor timestamp
+  const sinceTs = visitorJson.message.createdAt;
+  const pollRes = await messagesHandler(
+    new Request(`http://localhost/api/messages?chatId=${chatId}&since=${sinceTs}`)
+  );
+  const pollJson = await pollRes.json();
+  assert.equal(pollJson.messages.length, 1);
+  assert.equal(pollJson.messages[0].sender, 'admin');
+});
+
+test('sendPushToAdmins uses high urgency and prunes expired 410 subscriptions', async () => {
+  const store = createMemoryBlobStore();
+  await saveSubscription(SAMPLE_SUB, 'Redmi Note 11 Chrome', store);
+  await saveSubscription(
+    {
+      ...SAMPLE_SUB,
+      endpoint: 'https://fcm.googleapis.com/fcm/send/expired-token',
+    },
+    'Old Phone',
+    store
+  );
+
+  const sentOptions = [];
+  const mockPushClient = {
+    setVapidDetails() {},
+    async sendNotification(sub, _body, opts) {
+      sentOptions.push({ endpoint: sub.endpoint, opts });
+      if (sub.endpoint.includes('expired-token')) {
+        const err = new Error('Gone');
+        err.statusCode = 410;
+        throw err;
+      }
+      return { statusCode: 201 };
+    },
+  };
+
+  const result = await sendPushToAdmins(
+    { title: 'Test', body: 'Hello' },
+    { store, pushClient: mockPushClient, env: TEST_ENV }
+  );
+
+  assert.equal(result.sent, 1);
+  assert.equal(result.failed, 1);
+  assert.equal(result.pruned, 1);
+  assert.equal(sentOptions[0].opts.urgency, 'high');
+  assert.equal(sentOptions[0].opts.TTL, 60);
+
+  const remaining = await getSubscriptions(store);
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0].endpoint, SAMPLE_SUB.endpoint);
+});
+
+test('subscribe and test-push endpoints work directly and validate subscription', async () => {
+  const store = createMemoryBlobStore();
+  const subscribeHandler = createSubscribeHandler({ getStoreFn: () => store });
+  const testPushHandler = createTestPushHandler({
+    getStoreFn: () => store,
+    sendPushFn: async (_payload, { store: s }) => {
+      const subs = await getSubscriptions(s);
+      return { sent: subs.length, failed: 0, pruned: 0 };
+    },
+    env: TEST_ENV,
+  });
+
+  const subRes = await subscribeHandler(
+    new Request('http://localhost/api/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subscription: SAMPLE_SUB }),
+    })
+  );
+  assert.equal(subRes.status, 201);
+  assert.equal((await subRes.json()).count, 1);
+
+  const testRes = await testPushHandler(
+    new Request('http://localhost/api/test-push', {
+      method: 'POST',
+    })
+  );
+  assert.equal(testRes.status, 200);
+  assert.equal((await testRes.json()).sent, 1);
+});
+
+test('local HTTP server serves frontend pages and API routes end-to-end', async () => {
+  const pushEvents = [];
+  const server = createLocalServer({
+    env: TEST_ENV,
+    sendPushFn: async (payload) => {
+      pushEvents.push(payload);
+      return { sent: 1, failed: 0, pruned: 0 };
+    },
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const homeRes = await fetch(`${baseUrl}/`);
+    assert.equal(homeRes.status, 200);
+    assert.match(await homeRes.text(), /QuickChat/);
+
+    const adminRes = await fetch(`${baseUrl}/admin`);
+    assert.equal(adminRes.status, 200);
+    const adminHtml = await adminRes.text();
+    assert.match(adminHtml, /manifest\.json/);
+    assert.equal(adminHtml.includes('pin-screen'), false);
+
+    const swRes = await fetch(`${baseUrl}/sw.js`);
+    assert.equal(swRes.status, 200);
+    assert.match(await swRes.text(), /showNotification/);
+
+    const msgRes = await fetch(`${baseUrl}/api/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chatId: 'v_http_e2e_1234',
+        sender: 'visitor',
+        name: 'Ravi',
+        text: 'Hi from browser',
+      }),
+    });
+    assert.equal(msgRes.status, 201);
+    assert.equal(pushEvents.length, 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

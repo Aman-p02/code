@@ -1,0 +1,17 @@
+[build]
+  publish = "public"
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"
+  external_node_modules = ["web-push"]
+
+[dev]
+  publish = "public"
+  port = 8888
+
+[[redirects]]
+  from = "/admin"
+  to = "/admin.html"
+  status = 200
+

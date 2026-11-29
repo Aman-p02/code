@@ -1,0 +1,123 @@
+export function formatTime(ts) {
+  if (!ts) return '';
+  return new Date(ts).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export function appendUniqueMessages(container, seenIds, messages, selfRole) {
+  if (!messages || !messages.length) return 0;
+
+  const emptyEl = container.querySelector('.empty-state');
+  if (emptyEl) emptyEl.remove();
+
+  const wasNearBottom =
+    container.scrollHeight - container.scrollTop - container.clientHeight < 90;
+
+  let added = 0;
+  for (const msg of messages) {
+    if (!msg || seenIds.has(msg.id)) continue;
+    seenIds.add(msg.id);
+
+    const isOut = msg.sender === selfRole;
+    const row = document.createElement('div');
+    row.className = `msg-row ${isOut ? 'out' : 'in'}`;
+
+    const bubble = document.createElement('div');
+    bubble.className = 'msg-bubble';
+    bubble.textContent = msg.text;
+
+    const meta = document.createElement('div');
+    meta.className = 'msg-meta';
+    meta.textContent = `${isOut ? 'You' : msg.name || 'Reply'} • ${formatTime(msg.createdAt)}`;
+
+    row.append(bubble, meta);
+    container.appendChild(row);
+    added += 1;
+  }
+
+  if (added > 0 && (wasNearBottom || added === messages.length)) {
+    container.scrollTop = container.scrollHeight;
+  }
+
+  return added;
+}
+
+export function bindComposerAutoResize(textarea, onSubmit) {
+  const resize = () => {
+    textarea.style.height = 'auto';
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 120)}px`;
+  };
+
+  textarea.addEventListener('input', resize);
+  textarea.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      onSubmit();
+    }
+  });
+
+  return () => {
+    textarea.value = '';
+    resize();
+  };
+}
+
+export function createAdaptivePoller(task, { activeMs = 1500, idleMs = 5000 } = {}) {
+  let timerId = null;
+  let lastActivity = Date.now();
+  let stopped = false;
+  let inFlight = false;
+
+  const schedule = () => {
+    if (stopped) return;
+    clearTimeout(timerId);
+    if (document.hidden) return;
+    const isActive = Date.now() - lastActivity < 60_000;
+    const delay = isActive ? activeMs : idleMs;
+    timerId = setTimeout(tick, delay);
+  };
+
+  const tick = async () => {
+    if (stopped || document.hidden || inFlight) return;
+    inFlight = true;
+    try {
+      await task();
+    } finally {
+      inFlight = false;
+      schedule();
+    }
+  };
+
+  const onVisibility = () => {
+    if (!document.hidden && !stopped) {
+      lastActivity = Date.now();
+      tick();
+    }
+  };
+
+  document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('focus', onVisibility);
+
+  return {
+    start() {
+      stopped = false;
+      tick();
+    },
+    bump() {
+      lastActivity = Date.now();
+      schedule();
+    },
+    triggerNow() {
+      lastActivity = Date.now();
+      tick();
+    },
+    stop() {
+      stopped = true;
+      clearTimeout(timerId);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onVisibility);
+    },
+  };
+}

@@ -1,0 +1,95 @@
+import {
+  errorResponse,
+  isValidChatId,
+  jsonResponse,
+  parseJsonBody,
+} from '../lib/http.mjs';
+import { sendPushToAdmins } from '../lib/push.mjs';
+import {
+  appendMessage,
+  getChatMessages,
+  getChatStore,
+  markChatRead,
+} from '../lib/store.mjs';
+
+export function createMessagesHandler({
+  getStoreFn = getChatStore,
+  sendPushFn = sendPushToAdmins,
+  env = process.env,
+} = {}) {
+  return async function handleMessages(req) {
+    const store = getStoreFn();
+
+    if (req.method === 'GET') {
+      const url = new URL(req.url);
+      const chatId = url.searchParams.get('chatId') || '';
+      const since = Number(url.searchParams.get('since') || '0');
+      const markRead = url.searchParams.get('markRead') === '1';
+
+      if (!isValidChatId(chatId)) {
+        return errorResponse('Valid chatId is required.', 400);
+      }
+
+      if (markRead) {
+        await markChatRead(chatId, store);
+      }
+
+      const result = await getChatMessages(chatId, since, store);
+      return jsonResponse({
+        ...result,
+        serverTime: Date.now(),
+      });
+    }
+
+    if (req.method === 'POST') {
+      const body = await parseJsonBody(req);
+      if (!body) {
+        return errorResponse('Invalid JSON payload.', 400);
+      }
+
+      const { chatId, sender, name, text } = body;
+      if (!isValidChatId(chatId)) {
+        return errorResponse('Valid chatId is required.', 400);
+      }
+
+      if (sender !== 'visitor' && sender !== 'admin') {
+        return errorResponse('Sender must be visitor or admin.', 400);
+      }
+
+      if (typeof text !== 'string' || !text.trim()) {
+        return errorResponse('Message text cannot be empty.', 400);
+      }
+
+      const { message, summary } = await appendMessage(
+        { chatId, sender, name, text },
+        store
+      );
+
+      let pushResult = null;
+      if (sender === 'visitor') {
+        pushResult = await sendPushFn(
+          {
+            type: 'NEW_MESSAGE',
+            title: `${summary.name} ne message bheja`,
+            body: message.text.slice(0, 140),
+            chatId,
+            senderName: summary.name,
+            message,
+            timestamp: message.createdAt,
+          },
+          { store, env }
+        );
+      }
+
+      return jsonResponse({ message, pushResult }, 201);
+    }
+
+    return errorResponse('Method not allowed.', 405);
+  };
+}
+
+export default createMessagesHandler();
+
+export const config = {
+  path: '/api/messages',
+};
