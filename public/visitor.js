@@ -1,13 +1,16 @@
 import {
   appendUniqueMessages,
   bindComposerAutoResize,
+  bindDeviceClear,
   createAdaptivePoller,
+  getClearedTimestamp,
   initEmojiPicker,
 } from './chat-shared.js';
 
 const CHAT_ID = 'global_chat';
 const CLIENT_ID_KEY = 'quickchat_client_id';
 const NAME_KEY = 'quickchat_visitor_name';
+const CLEARED_AT_KEY = 'quickchat_visitor_cleared_at';
 const EMPTY_HTML = '<div class="empty-state">Send a message below to start chatting.</div>';
 
 function generateClientId() {
@@ -41,7 +44,8 @@ const errorToast = document.getElementById('error-toast');
 const statusText = document.getElementById('status-text');
 
 const seenIds = new Set();
-let lastTs = 0;
+let lastTs = getClearedTimestamp(CLEARED_AT_KEY);
+let lastServerTime = lastTs;
 let sending = false;
 
 const isMyMessage = (msg) =>
@@ -70,14 +74,10 @@ async function fetchMessages() {
     );
     if (!res.ok) return;
     const data = await res.json();
-    const msgs = data.messages || [];
-
-    if (data.totalCount === 0 && seenIds.size > 0) {
-      seenIds.clear();
-      lastTs = 0;
-      messagesEl.innerHTML = EMPTY_HTML;
-      return;
+    if (data.serverTime) {
+      lastServerTime = Math.max(lastServerTime, data.serverTime);
     }
+    const msgs = data.messages || [];
 
     if (msgs.length) {
       const added = appendUniqueMessages(messagesEl, seenIds, msgs, 'visitor', isMyMessage);
@@ -97,18 +97,16 @@ const poller = createAdaptivePoller(fetchMessages, {
   idleMs: 5000,
 });
 
-clearBtn.addEventListener('click', async () => {
-  if (!seenIds.size) return;
-  if (!window.confirm('Clear all chat messages?')) return;
-  const res = await fetch(
-    `/api/messages?chatId=${encodeURIComponent(CHAT_ID)}`,
-    { method: 'DELETE', cache: 'no-store' }
-  );
-  if (res.ok) {
-    seenIds.clear();
-    lastTs = 0;
-    messagesEl.innerHTML = EMPTY_HTML;
-  }
+bindDeviceClear({
+  buttonEl: clearBtn,
+  storageKey: CLEARED_AT_KEY,
+  messagesEl,
+  emptyHtml: EMPTY_HTML,
+  seenIds,
+  getClearTimestamp: () => Math.max(lastTs, lastServerTime),
+  onCleared: (ts) => {
+    lastTs = ts;
+  },
 });
 
 async function sendMessage() {

@@ -112,6 +112,32 @@ export function initEmojiPicker({ buttonEl, pickerEl, inputEl }) {
   });
 }
 
+export function getClearedTimestamp(storageKey) {
+  const raw = Number(localStorage.getItem(storageKey) || '0');
+  return Number.isFinite(raw) && raw > 0 ? raw : 0;
+}
+
+export function bindDeviceClear({
+  buttonEl,
+  storageKey,
+  messagesEl,
+  emptyHtml,
+  seenIds,
+  getClearTimestamp,
+  onCleared,
+}) {
+  if (!buttonEl) return;
+  buttonEl.addEventListener('click', () => {
+    if (!seenIds.size) return;
+    if (!window.confirm('Clear chat on this device only?')) return;
+    const clearedTs = Math.max(0, Number(getClearTimestamp()) || 0);
+    localStorage.setItem(storageKey, String(clearedTs));
+    seenIds.clear();
+    messagesEl.innerHTML = emptyHtml;
+    onCleared(clearedTs);
+  });
+}
+
 export function createAdaptivePoller(task, { activeMs = 1500, idleMs = 5000 } = {}) {
   let timerId = null;
   let lastActivity = Date.now();

@@ -69,6 +69,13 @@ test('PWA manifest, PNG icons, direct single-chat page, and per-message sw.js ar
 
   const stylesCss = fs.readFileSync(path.join(ROOT_DIR, 'public', 'styles.css'), 'utf8');
   assert.ok(stylesCss.includes('58px + env(safe-area-inset-bottom)'));
+
+  const visitorJs = fs.readFileSync(path.join(ROOT_DIR, 'public', 'visitor.js'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(ROOT_DIR, 'public', 'admin.js'), 'utf8');
+  assert.ok(visitorJs.includes('bindDeviceClear'));
+  assert.ok(adminJs.includes('bindDeviceClear'));
+  assert.equal(visitorJs.includes("method: 'DELETE'"), false);
+  assert.equal(adminJs.includes("method: 'DELETE'"), false);
 });
 
 test('config endpoint exposes public VAPID and Telegram status safely', async () => {

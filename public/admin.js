@@ -1,11 +1,14 @@
 import {
   appendUniqueMessages,
   bindComposerAutoResize,
+  bindDeviceClear,
   createAdaptivePoller,
+  getClearedTimestamp,
   initEmojiPicker,
 } from './chat-shared.js';
 
 const CHAT_ID = 'global_chat';
+const CLEARED_AT_KEY = 'quickchat_admin_cleared_at';
 const EMPTY_HTML =
   '<div class="empty-state">No messages yet. Incoming messages will appear here.</div>';
 
@@ -34,7 +37,8 @@ let vapidPublicKey = null;
 let swReg = null;
 let deferredInstallPrompt = null;
 const seenIds = new Set();
-let lastTs = 0;
+let lastTs = getClearedTimestamp(CLEARED_AT_KEY);
+let lastServerTime = lastTs;
 let sending = false;
 
 function showToast(msg) {
@@ -213,14 +217,10 @@ async function fetchMessages() {
     );
     if (!res.ok) return;
     const data = await res.json();
-    const msgs = data.messages || [];
-
-    if (data.totalCount === 0 && seenIds.size > 0) {
-      seenIds.clear();
-      lastTs = 0;
-      messagesEl.innerHTML = EMPTY_HTML;
-      return;
+    if (data.serverTime) {
+      lastServerTime = Math.max(lastServerTime, data.serverTime);
     }
+    const msgs = data.messages || [];
 
     if (msgs.length) {
       const added = appendUniqueMessages(messagesEl, seenIds, msgs, 'admin');
@@ -239,18 +239,16 @@ const poller = createAdaptivePoller(fetchMessages, {
   idleMs: 5000,
 });
 
-clearBtn.addEventListener('click', async () => {
-  if (!seenIds.size) return;
-  if (!window.confirm('Clear all chat messages?')) return;
-  const res = await fetch(
-    `/api/messages?chatId=${encodeURIComponent(CHAT_ID)}`,
-    { method: 'DELETE', cache: 'no-store' }
-  );
-  if (res.ok) {
-    seenIds.clear();
-    lastTs = 0;
-    messagesEl.innerHTML = EMPTY_HTML;
-  }
+bindDeviceClear({
+  buttonEl: clearBtn,
+  storageKey: CLEARED_AT_KEY,
+  messagesEl,
+  emptyHtml: EMPTY_HTML,
+  seenIds,
+  getClearTimestamp: () => Math.max(lastTs, lastServerTime),
+  onCleared: (ts) => {
+    lastTs = ts;
+  },
 });
 
 async function sendReply() {
@@ -301,7 +299,8 @@ adminForm.addEventListener('submit', (e) => {
 
 function handleRealtimeSignal(payload) {
   if (!payload || payload.type !== 'NEW_MESSAGE') return;
-  if (payload.message) {
+  const clearedAt = getClearedTimestamp(CLEARED_AT_KEY);
+  if (payload.message && payload.message.createdAt > clearedAt) {
     appendUniqueMessages(messagesEl, seenIds, [payload.message], 'admin');
     lastTs = Math.max(lastTs, payload.message.createdAt || 0);
   }
