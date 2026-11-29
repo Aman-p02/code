@@ -98,8 +98,7 @@ export function createMessagesHandler({
           ),
           sendTelegramFn(
             {
-              senderName: summary.name,
-              text: message.text,
+              title: 'New message on QuickChat',
               appUrl,
             },
             { env }

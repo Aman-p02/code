@@ -79,7 +79,7 @@ test('config endpoint exposes public VAPID and Telegram status safely', async ()
   assert.deepEqual(missingCfg.missing, ['VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY']);
 });
 
-test('sendTelegramAlert sends formatted message and attaches HTTPS Open QuickChat button', async () => {
+test('sendTelegramAlert sends privacy-safe ping and attaches HTTPS Open QuickChat button', async () => {
   const requests = [];
   const fakeFetch = async (url, init) => {
     requests.push({ url, body: JSON.parse(init.body) });
@@ -90,8 +90,7 @@ test('sendTelegramAlert sends formatted message and attaches HTTPS Open QuickCha
 
   const res = await sendTelegramAlert(
     {
-      senderName: 'Aman',
-      text: 'Hello from laptop',
+      title: 'New message on QuickChat',
       appUrl: 'https://example.netlify.app/admin.html',
     },
     { env: TEST_ENV, fetchFn: fakeFetch }
@@ -104,7 +103,7 @@ test('sendTelegramAlert sends formatted message and attaches HTTPS Open QuickCha
     'https://api.telegram.org/bot123456:TEST_BOT_TOKEN/sendMessage'
   );
   assert.equal(requests[0].body.chat_id, '987654321');
-  assert.equal(requests[0].body.text, 'Aman: Hello from laptop');
+  assert.equal(requests[0].body.text, 'New message on QuickChat');
   assert.equal(requests[0].body.disable_notification, false);
   assert.equal(
     requests[0].body.reply_markup.inline_keyboard[0][0].url,
@@ -114,8 +113,7 @@ test('sendTelegramAlert sends formatted message and attaches HTTPS Open QuickCha
   // HTTP localhost URL does not attach inline_keyboard button
   await sendTelegramAlert(
     {
-      senderName: 'Aman',
-      text: 'Local test',
+      title: 'New message on QuickChat',
       appUrl: 'http://127.0.0.1:8888/admin.html',
     },
     { env: TEST_ENV, fetchFn: fakeFetch }
@@ -124,7 +122,7 @@ test('sendTelegramAlert sends formatted message and attaches HTTPS Open QuickCha
 
   // Skips gracefully when env is missing
   const skipped = await sendTelegramAlert(
-    { senderName: 'Aman', text: 'Test' },
+    { title: 'New message on QuickChat' },
     { env: {}, fetchFn: fakeFetch }
   );
   assert.equal(skipped.skipped, true);
@@ -180,6 +178,8 @@ test('every visitor message triggers both Web Push and Telegram alert in paralle
   assert.equal(msg2Res.status, 201);
   assert.equal(pushCalls.length, 2);
   assert.equal(telegramCalls.length, 2);
+  assert.equal(telegramCalls[0].title, 'New message on QuickChat');
+  assert.equal('text' in telegramCalls[0], false);
   assert.equal(telegramCalls[0].appUrl, 'https://demo.netlify.app/admin.html');
   assert.notEqual(pushCalls[0].message.id, pushCalls[1].message.id);
 

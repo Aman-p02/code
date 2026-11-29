@@ -9,7 +9,7 @@ export function getTelegramConfig(env = process.env) {
 }
 
 export async function sendTelegramAlert(
-  { title, body, senderName, text, appUrl } = {},
+  { title = 'New message on QuickChat', body, appUrl } = {},
   { env = process.env, fetchFn = fetch } = {}
 ) {
   const { token, chatId, configured } = getTelegramConfig(env);
@@ -17,9 +17,7 @@ export async function sendTelegramAlert(
     return { ok: false, skipped: true, reason: 'Telegram not configured' };
   }
 
-  const messageText = text
-    ? `${senderName || 'Visitor'}: ${text}`
-    : [title, body].filter(Boolean).join('\n');
+  const messageText = [title, body].filter(Boolean).join('\n') || 'New message on QuickChat';
 
   const payload = {
     chat_id: chatId,
