@@ -302,6 +302,7 @@ test('sendPushToAdmins uses high urgency and prunes expired 410 subscriptions', 
   assert.equal(result.pruned, 1);
   assert.equal(sentOptions[0].opts.urgency, 'high');
   assert.equal(sentOptions[0].opts.TTL, 300);
+  assert.equal(sentOptions[0].opts.timeout, 5000);
 
   const remaining = await getSubscriptions(store);
   assert.equal(remaining.length, 1);

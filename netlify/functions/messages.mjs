@@ -72,6 +72,18 @@ export function createMessagesHandler({
         return errorResponse('Message text cannot be empty.', 400);
       }
 
+      const appUrl = `${new URL(req.url).origin}/admin.html`;
+      const telegramPromise =
+        sender === 'visitor'
+          ? sendTelegramFn(
+              {
+                title: 'New message on QuickChat',
+                appUrl,
+              },
+              { env }
+            )
+          : Promise.resolve(null);
+
       const [subscriptions, { message, summary }] = await Promise.all([
         sender === 'visitor' && sendPushFn === sendPushToAdmins
           ? getSubscriptions(store)
@@ -82,7 +94,6 @@ export function createMessagesHandler({
       let pushResult = null;
       let telegramResult = null;
       if (sender === 'visitor') {
-        const appUrl = `${new URL(req.url).origin}/admin.html`;
         [pushResult, telegramResult] = await Promise.all([
           sendPushFn(
             {
@@ -96,13 +107,7 @@ export function createMessagesHandler({
             },
             { store, env, subscriptions }
           ),
-          sendTelegramFn(
-            {
-              title: 'New message on QuickChat',
-              appUrl,
-            },
-            { env }
-          ),
+          telegramPromise,
         ]);
       }
 

@@ -44,6 +44,7 @@ export async function sendPushToAdmins(
   const options = {
     TTL: 300,
     urgency: 'high',
+    timeout: 5000,
   };
 
   const results = await Promise.allSettled(
